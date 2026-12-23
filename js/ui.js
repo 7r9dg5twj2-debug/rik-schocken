@@ -6,14 +6,16 @@ export function setBanner(msg) {
   $("tableBanner").textContent = msg;
 }
 
-export function showFx(text, sub = "", isShockAus = false) {
+export function showFx(text, sub = "", mode = "normal") {
   const ov = $("fxOverlay"), tx = $("fxText"), sb = $("fxSub");
   tx.textContent = text;
   sb.textContent = sub;
-  ov.classList.remove("hidden", "anim-normal", "anim-aus");
+  ov.classList.remove("hidden", "anim-normal", "anim-aus", "anim-finale");
   void ov.offsetWidth;
-  ov.classList.add(isShockAus ? "anim-aus" : "anim-normal");
-  setTimeout(() => ov.classList.add("hidden"), isShockAus ? 3000 : 1000);
+  const cls = mode === "aus" ? "anim-aus" : mode === "finale" ? "anim-finale" : "anim-normal";
+  const dur = mode === "aus" ? 4200 : mode === "finale" ? 2200 : 1800;
+  ov.classList.add(cls);
+  setTimeout(() => ov.classList.add("hidden"), dur);
 }
 
 export function renderSetup(onStart) {
@@ -36,7 +38,12 @@ export function renderSetup(onStart) {
 
 function createDieElement(val, opts = {}) {
   const d = document.createElement("div");
-  d.className = "die" + (opts.mini ? " mini" : "") + (opts.held ? " held" : "") + (opts.onCup ? " on-cup" : "");
+  d.className =
+    "die" +
+    (opts.mini ? " mini" : "") +
+    (opts.held ? " held" : "") +
+    (opts.onCup ? " on-cup" : "") +
+    (opts.flipRik ? " flip-rik" : "");
   if (val === 1) {
     const img = document.createElement("img");
     img.src = "assets/rik-logo.png";
@@ -54,11 +61,22 @@ function createDieElement(val, opts = {}) {
   return d;
 }
 
+function renderTower(container, count, hasRed = false) {
+  container.innerHTML = "";
+  const discs = Math.min(count, 13);
+  for (let i = 0; i < discs; i++) {
+    const disc = document.createElement("div");
+    disc.className = "deckel-disc" + (hasRed && i === discs - 1 ? " red" : "");
+    container.appendChild(disc);
+  }
+}
+
 export function renderAll(state, callbacks) {
   $("phasePill").textContent = state.half === 3 ? "FINALE" : `${state.half}. Hälfte`;
   $("centerDeckelCount").textContent = state.centerDeckel;
   $("poolPill").innerHTML = `Mitte: <strong>${state.centerDeckel}</strong> Deckel`;
   $("maxRollsPill").innerHTML = `Würfe: <strong>${state.firstPlayerSetMax ? state.maxRollsAllowed : "–"} / 3</strong>`;
+  renderTower($("deckelTower"), state.centerDeckel, false);
 
   const layer = $("seatsLayer");
   layer.innerHTML = "";
@@ -70,8 +88,14 @@ export function renderAll(state, callbacks) {
     const x = 50 + Math.cos(angle) * 44;
     const y = 50 + Math.sin(angle) * 42;
 
+    const inFinale = state.half !== 3 || state.finalists.includes(i);
+    const isActiveInCycle = inFinale && (state.eligibleSet.has(i) || p.joinedVoluntarily);
+
     const seat = document.createElement("div");
-    seat.className = "seat" + (i === activeIdx && state.phase === "playing" ? " active-turn" : "");
+    seat.className =
+      "seat" +
+      (i === activeIdx && state.phase === "playing" ? " active-turn" : "") +
+      (!isActiveInCycle ? " inactive" : "");
     seat.style.left = `${x}%`;
     seat.style.top = `${y}%`;
 
@@ -86,10 +110,10 @@ export function renderAll(state, callbacks) {
     cupRow.className = "seat-cup-row";
 
     const cup = document.createElement("div");
-    cup.className = "golden-cup" + (p.revealed ? " lifted" : "");
+    cup.className = "golden-cup" + (p.revealed ? " lifted" : "") + (p.shaking ? " shaking" : "");
     const badge = document.createElement("img");
-    badge.src = "assets/rik-logo.png";
-    badge.alt = "RiK";
+    badge.src = "assets/badge-names.png";
+    badge.alt = "RiK Badge";
     badge.className = "cup-badge-img";
     badge.onerror = () => {
       badge.remove();
@@ -100,22 +124,39 @@ export function renderAll(state, callbacks) {
 
     const diceMini = document.createElement("div");
     diceMini.className = "seat-dice-mini";
-    p.dice.forEach((v, idx) => {
-      if (p.revealed || p.stayedFull || (v === 1 && p.held[idx])) {
-        diceMini.appendChild(createDieElement(v, { mini: true, onCup: v === 1 && p.rikStyle === "cup" }));
-      }
-    });
+    const isWundertuete = p.stayedFull && p.dice.length === 0;
+    if (!isWundertuete) {
+      p.dice.forEach((v, idx) => {
+        const showBecauseReveal = p.revealed && (!p.isHuman ? p.peekRevealed : true);
+        if (showBecauseReveal || p.stayedFull || (v === 1 && p.held[idx])) {
+          diceMini.appendChild(
+            createDieElement(v, {
+              mini: true,
+              onCup: v === 1 && p.rikStyle === "cup",
+              flipRik: p.flippingSix && v === 1
+            })
+          );
+        }
+      });
+    }
     cupRow.appendChild(diceMini);
     seat.appendChild(cupRow);
 
     const card = document.createElement("div");
     card.className = "seat-card";
+    const towerId = `tower-${i}`;
     card.innerHTML = `
       <div class="seat-name">${p.name} <span class="seat-tag">${p.isHuman ? "M" : "KI"}</span></div>
-      <div class="seat-meta">Deckel: ${p.deckel} · Würfe: ${p.rollsUsed}</div>
+      <div class="seat-meta">
+        <span class="seat-tower-mini" id="${towerId}"></span>
+        <span>${p.deckel} Deckel · W${p.rollsUsed}</span>
+      </div>
     `;
     seat.appendChild(card);
     layer.appendChild(seat);
+
+    const hasRed = state.half1LoserIdx === i && state.half >= 2;
+    renderTower(document.getElementById(towerId), p.deckel, hasRed);
   });
 
   const p = state.players[activeIdx];
@@ -126,6 +167,7 @@ export function renderAll(state, callbacks) {
       const canHold = v === 1 && !p.finished && p.rollsUsed < (state.firstPlayerSetMax ? state.maxRollsAllowed : 3);
       area.appendChild(createDieElement(v, {
         held: p.held[idx],
+        flipRik: p.flippingSix && v === 1,
         onClick: () => {
           if (!canHold) return;
           p.held[idx] = !p.held[idx];
@@ -140,21 +182,15 @@ export function updateDockButtons(p, mustPlay, state) {
   const btnRoll = $("btnRoll"), btnTurnSixes = $("btnTurnSixes"), btnStay = $("btnStay");
   const btnJoin = $("btnJoin"), btnSkip = $("btnSkipTurn");
 
-  if (!p || !p.isHuman || state.phase !== "playing") {
+  btnJoin.classList.add("hidden");
+  btnSkip.classList.add("hidden");
+
+  if (!p || !p.isHuman || state.phase !== "playing" || !mustPlay) {
     btnRoll.disabled = btnTurnSixes.disabled = btnStay.disabled = true;
-    btnJoin.classList.add("hidden"); btnSkip.classList.add("hidden");
     return;
   }
 
   $("activePlayerLabel").textContent = p.name;
-  if (!mustPlay && !p.joinedVoluntarily && p.rollsUsed === 0) {
-    $("hintLabel").textContent = "Du hast keine Deckel. Aussetzen oder mitwürfeln?";
-    btnJoin.classList.remove("hidden"); btnSkip.classList.remove("hidden");
-    btnRoll.disabled = btnTurnSixes.disabled = btnStay.disabled = true;
-    return;
-  }
-
-  btnJoin.classList.add("hidden"); btnSkip.classList.add("hidden");
   const limit = state.firstPlayerSetMax ? state.maxRollsAllowed : 3;
   btnRoll.disabled = p.finished || p.rollsUsed >= limit;
   btnStay.disabled = p.finished || p.rollsUsed === 0;

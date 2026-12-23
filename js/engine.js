@@ -33,7 +33,7 @@ export function compareHands(pA, pB) {
   if (pA.overRolled && !pB.overRolled) return -1;
   if (!pA.overRolled && pB.overRolled) return 1;
   if (pA.hand.rank !== pB.hand.rank) return pA.hand.rank - pB.hand.rank;
-  return pB.finishOrder - pA.finishOrder; // "Mit ist shit": früher dran = besser
+  return pB.finishOrder - pA.finishOrder;
 }
 
 export function capDeckel(amount, available) {

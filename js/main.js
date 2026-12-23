@@ -1,12 +1,13 @@
 import { ROSTER, STORAGE_KEY, PENALTY_EURO, KB_THRESHOLD } from "./config.js";
 import { randDie, evaluateHand, compareHands, capDeckel } from "./engine.js";
-import { shouldJoinWithoutDeckel, decideAiAction } from "./ai.js";
+import { canJoinAtMoment, pickTillQuote, decideAiAction } from "./ai.js";
 import { renderAll, renderSetup, setBanner, showFx, updateDockButtons, openPassModal, openRoundModal, openScoreModal } from "./ui.js";
 
 const $ = (id) => document.getElementById(id);
 
 const state = {
   players: [], centerDeckel: 13, half: 1, halfLosers: [], finalists: [],
+  half1LoserIdx: null, isFirstCycleOfHalf: true, justEmptiedPool: false,
   roundStarterIdx: 0, turnOrder: [], turnCursor: 0, maxRollsAllowed: 3,
   firstPlayerSetMax: false, finishCounter: 0, eligibleSet: new Set(),
   phase: "setup", stats: {}
@@ -28,13 +29,15 @@ function startGameFromSetup() {
     const type = document.querySelector(`.setup-type[data-idx="${idx}"]`).value;
     players.push({
       ...ROSTER[idx], isHuman: type === "human", deckel: 0, dice: [], held: [false, false, false],
-      rollsUsed: 0, finished: false, stayedFull: false, joinedVoluntarily: false, overRolled: false,
-      turnedSixes: false, hand: null, finishOrder: 0, revealed: false, comment: ""
+      rollsUsed: 0, finished: false, stayedFull: false, joinedVoluntarily: false, hasJoinedThisGame: false,
+      overRolled: false, turnedSixes: false, flippingSix: false, shaking: false,
+      hand: null, finishOrder: 0, revealed: false, peekRevealed: false, comment: ""
     });
   });
   if (players.length < 2) return alert("Bitte mindestens 2 Spieler auswählen.");
 
   state.players = players; state.half = 1; state.halfLosers = []; state.finalists = [];
+  state.half1LoserIdx = null; state.isFirstCycleOfHalf = true; state.justEmptiedPool = false;
   state.roundStarterIdx = 0; state.centerDeckel = 13;
   $("setupModal").classList.remove("open");
   startNewThrowCycle(true);
@@ -49,7 +52,8 @@ function startNewThrowCycle(resetBanner = false) {
   state.phase = "playing"; state.firstPlayerSetMax = false; state.maxRollsAllowed = 3; state.finishCounter = 0;
   state.players.forEach((p) => Object.assign(p, {
     dice: [], held: [false, false, false], rollsUsed: 0, finished: false, stayedFull: false,
-    joinedVoluntarily: false, overRolled: false, turnedSixes: false, hand: null, finishOrder: 0, revealed: false, comment: ""
+    joinedVoluntarily: false, overRolled: false, turnedSixes: false, flippingSix: false, shaking: false,
+    hand: null, finishOrder: 0, revealed: false, peekRevealed: false, comment: ""
   }));
 
   const n = state.players.length;
@@ -61,7 +65,6 @@ function startNewThrowCycle(resetBanner = false) {
   advanceTurn();
 }
 
-function currentPlayer() { return state.players[state.turnOrder[state.turnCursor]]; }
 function syncUi() {
   const idx = state.turnOrder[state.turnCursor];
   const p = state.players[idx];
@@ -69,27 +72,42 @@ function syncUi() {
   updateDockButtons(p, state.eligibleSet.has(idx), state);
 }
 
+function triggerTillCommentIfPresent() {
+  const till = state.players.find((x) => x.name === "Till");
+  if (till && Math.random() < 0.55) {
+    till.comment = pickTillQuote();
+    setTimeout(() => { till.comment = ""; syncUi(); }, 2400);
+  }
+}
+
 function advanceTurn() {
   if (state.turnCursor >= state.turnOrder.length) return startRevealSequence();
   const idx = state.turnOrder[state.turnCursor];
   const p = state.players[idx];
-  if (state.half === 3 && !state.finalists.includes(idx)) { state.turnCursor++; return advanceTurn(); }
+
+  if (state.half === 3 && !state.finalists.includes(idx)) {
+    p.finished = true; p.revealed = true; state.turnCursor++; return advanceTurn();
+  }
 
   const mustPlay = state.eligibleSet.has(idx);
-  if (!mustPlay && !p.isHuman) {
-    if (shouldJoinWithoutDeckel(p, state.players)) {
+  if (!mustPlay) {
+    if (!p.isHuman && canJoinAtMoment(p, state)) {
       p.joinedVoluntarily = true;
+      p.hasJoinedThisGame = true;
       p.comment = p.style === "eugen" ? "Ich geh mit!" : "Huch, ich würfel mit!";
       runAi(p);
-    } else {
-      p.finished = true; p.revealed = true; state.turnCursor++;
-      setTimeout(advanceTurn, 200);
+      return;
     }
+    // Menschliche & andere KI setzen automatisch aus
+    p.finished = true; p.revealed = true; state.turnCursor++;
+    setTimeout(advanceTurn, 160);
     return;
   }
 
+  if (p.name === "Martin") triggerTillCommentIfPresent();
+
   if (p.isHuman) {
-    if (mustPlay && state.players.filter((x) => x.isHuman).length > 1) openPassModal(p.name);
+    if (state.players.filter((x) => x.isHuman).length > 1) openPassModal(p.name);
     syncUi();
   } else {
     runAi(p);
@@ -97,15 +115,18 @@ function advanceTurn() {
 }
 
 function rollDice(p) {
+  p.shaking = true;
   p.dice = p.rollsUsed === 0 ? [randDie(), randDie(), randDie()] : p.dice.map((v, i) => (p.held[i] ? v : randDie()));
   if (p.rollsUsed === 0) p.held = [false, false, false];
   p.rollsUsed++;
   p.hand = evaluateHand(p.dice);
+  syncUi();
+  setTimeout(() => { p.shaking = false; syncUi(); }, 450);
+
   if (state.firstPlayerSetMax && p.rollsUsed > state.maxRollsAllowed) {
     p.overRolled = true; p.comment = "Zu oft gewürfelt!";
     return finishTurn(p);
   }
-  syncUi();
   if (p.rollsUsed >= (state.firstPlayerSetMax ? state.maxRollsAllowed : 3)) finishTurn(p);
 }
 
@@ -116,26 +137,47 @@ function turnSixes(p) {
     p.dice[sixes[0]] = 1; p.held[sixes[0]] = true;
     if (sixes.length === 3) { p.dice[sixes[1]] = 1; p.held[sixes[1]] = true; p.comment = "3×6 → 2×RiK!"; }
     else p.comment = "2×6 → RiK!";
-    p.turnedSixes = true; p.hand = evaluateHand(p.dice); syncUi();
+    p.turnedSixes = true; p.flippingSix = true; p.hand = evaluateHand(p.dice);
+    showFx("6 → RiK!", `${p.name} dreht die Würfel!`, "normal");
+    syncUi();
+    setTimeout(() => { p.flippingSix = false; syncUi(); }, 950);
   }
 }
 
 function finishTurn(p, stayedFull = false) {
   if (p.rollsUsed === 0) return;
   p.stayedFull = stayedFull; p.hand = evaluateHand(p.dice); p.finished = true; p.finishOrder = ++state.finishCounter;
-  if (!state.firstPlayerSetMax && state.eligibleSet.has(state.players.indexOf(p))) {
+  const isFirstPlayer = !state.firstPlayerSetMax && state.eligibleSet.has(state.players.indexOf(p));
+  if (isFirstPlayer) {
     state.firstPlayerSetMax = true; state.maxRollsAllowed = p.rollsUsed;
   }
+
   if (p.hand.isSchockAus && p.rollsUsed === 1 && !p.overRolled) {
     const st = state.stats[p.name];
     st.kb++;
     if (st.kb >= KB_THRESHOLD) { st.kb = 0; st.euro += PENALTY_EURO; p.comment = "3. Klassenbuch = 5€!"; }
     else p.comment = `Klassenbuch (${st.kb}/${KB_THRESHOLD})!`;
+    const chris = state.players.find((x) => x.name === "Chris");
+    if (chris && chris !== p) {
+      chris.comment = "Haha, Klassenbucheintrag!";
+      setTimeout(() => { chris.comment = ""; syncUi(); }, 2800);
+    }
     saveStats();
   }
+
+  // Kleine Straße im 1. Wurf stehen gelassen -> Kommentar von einem anderen Mitspieler
+  if (p.hand.isSmallStreet && stayedFull && p.rollsUsed === 1 && !p.overRolled) {
+    const others = state.players.filter((x) => x !== p);
+    if (others.length > 0) {
+      const speaker = others[Math.floor(Math.random() * others.length)];
+      speaker.comment = "kleine Straße – großer Schock";
+      setTimeout(() => { speaker.comment = ""; syncUi(); }, 3000);
+    }
+  }
+
   state.turnCursor++;
   syncUi();
-  setTimeout(advanceTurn, 300);
+  setTimeout(advanceTurn, 320);
 }
 
 function runAi(p) {
@@ -143,7 +185,7 @@ function runAi(p) {
   const tick = () => {
     if (p.finished) return;
     const res = decideAiAction(p, state, actions);
-    if (!res.done) setTimeout(tick, 500);
+    if (!res.done) setTimeout(tick, 520);
   };
   setTimeout(tick, 450);
 }
@@ -153,17 +195,19 @@ function startRevealSequence() {
   const list = state.turnOrder.map((i) => state.players[i]).filter((p) => p.rollsUsed > 0);
   let i = 0;
   const next = () => {
-    if (i >= list.length) return setTimeout(resolveRound, 650);
+    if (i >= list.length) return setTimeout(resolveRound, 700);
     const p = list[i];
-    const delay = i === 0 ? (p.name === "Chris" ? 100 : 400) : p.revealDelay;
+    const delay = i === 0 ? (p.name === "Chris" ? 100 : 450) : p.revealDelay;
     setTimeout(() => {
       p.revealed = true;
-      if (p.hand?.isSchockAus && !p.overRolled) showFx("SCHOCK AUS!", `${p.name} räumt ab!`, true);
-      else if (p.hand?.isSchock && !p.overRolled) showFx(p.hand.label, p.name, false);
-      else if (p.hand?.isSmallStreet && !p.overRolled) {
-        p.comment = "kleine Straße – großer Schock";
-        showFx("KLEINE STRASSE", "großer Schock!", false);
+      const isWundertuete = p.stayedFull && p.dice.length === 0;
+      if (!p.isHuman && !isWundertuete) {
+        p.peekRevealed = true;
+        setTimeout(() => { p.peekRevealed = false; syncUi(); }, 2000);
       }
+      if (p.hand?.isSchockAus && !p.overRolled) showFx("SCHOCK AUS!", `${p.name} räumt ab!`, "aus");
+      else if (p.hand?.isSchock && !p.overRolled) showFx(p.hand.label, p.name, "normal");
+      else if (p.hand?.isSmallStreet && !p.overRolled) showFx("KLEINE STRASSE", "großer Schock!", "normal");
       syncUi(); i++; next();
     }, delay);
   };
@@ -177,6 +221,8 @@ function resolveRound() {
   const lowest = sorted[0], highest = sorted[sorted.length - 1];
   let details = `Höchster: <b>${highest.name}</b> (${highest.hand.label})<br/>Niedrigster: <b>${lowest.name}</b> (${lowest.overRolled ? "Zu oft gewürfelt" : lowest.hand.label})<br/>`;
 
+  state.justEmptiedPool = false;
+
   if (highest.hand.isSchockAus && !highest.overRolled) {
     return handleHalfLoss(lowest, details + `<br/><b>${highest.name} hat Schock Aus!</b>`);
   }
@@ -185,6 +231,7 @@ function resolveRound() {
   if (state.centerDeckel > 0) {
     give = capDeckel(give, state.centerDeckel);
     state.centerDeckel -= give; lowest.deckel += give;
+    if (state.centerDeckel === 0) state.justEmptiedPool = true;
     details += `<br/>${lowest.name} bekommt <b>${give} Deckel</b> aus der Mitte.`;
   } else {
     const giver = [...sorted].reverse().find((p) => p.deckel > 0 && p !== lowest);
@@ -195,6 +242,7 @@ function resolveRound() {
     }
   }
 
+  state.isFirstCycleOfHalf = false;
   state.roundStarterIdx = state.players.indexOf(lowest);
   const loser = state.players.find((p) => p.deckel >= 13);
   if (loser) return handleHalfLoss(loser, details);
@@ -204,20 +252,36 @@ function resolveRound() {
 function handleHalfLoss(loser, details) {
   const idx = state.players.indexOf(loser);
   let title = "";
-  if (state.half === 1) { state.halfLosers.push(idx); state.half = 2; title = `1. Hälfte verloren: ${loser.name}`; }
-  else if (state.half === 2) {
+  if (state.half === 1) {
+    state.halfLosers.push(idx);
+    state.half1LoserIdx = idx;
+    state.half = 2;
+    state.isFirstCycleOfHalf = true;
+    title = `1. Hälfte verloren: ${loser.name} (roter Deckel)`;
+  } else if (state.half === 2) {
     state.halfLosers.push(idx);
     if (state.halfLosers[0] === state.halfLosers[1]) {
       state.stats[loser.name].euro += PENALTY_EURO; state.stats[loser.name].roundsLost++; saveStats();
       title = `BLATTSCHUSS! ${loser.name} (${PENALTY_EURO} €)`;
-      state.half = 1; state.halfLosers = []; state.finalists = []; state.roundStarterIdx = idx;
-    } else { state.half = 3; state.finalists = [...state.halfLosers]; title = `2. Hälfte verloren: ${loser.name} – Finale!`; }
+      showFx("BLATTSCHUSS!", `${loser.name} zahlt ${PENALTY_EURO} €`, "finale");
+      state.half = 1; state.halfLosers = []; state.finalists = []; state.half1LoserIdx = null;
+      state.isFirstCycleOfHalf = true; state.roundStarterIdx = idx;
+    } else {
+      state.half = 3;
+      state.finalists = [...state.halfLosers];
+      state.isFirstCycleOfHalf = true;
+      state.roundStarterIdx = state.half1LoserIdx; // Verlierer der 1. Hälfte beginnt im Finale
+      title = `2. Hälfte verloren: ${loser.name} – Finale!`;
+    }
   } else {
     state.stats[loser.name].euro += PENALTY_EURO; state.stats[loser.name].roundsLost++; saveStats();
     title = `FINALE verloren: ${loser.name} (${PENALTY_EURO} €)`;
-    state.half = 1; state.halfLosers = []; state.finalists = []; state.roundStarterIdx = idx;
+    showFx("FINALE VERLOREN!", `${loser.name} zahlt ${PENALTY_EURO} €`, "finale");
+    state.half = 1; state.halfLosers = []; state.finalists = []; state.half1LoserIdx = null;
+    state.isFirstCycleOfHalf = true; state.roundStarterIdx = idx;
   }
-  state.centerDeckel = 13; state.players.forEach((p) => (p.deckel = 0));
+  state.centerDeckel = 13;
+  state.players.forEach((p) => { p.deckel = 0; p.hasJoinedThisGame = false; });
   openRoundModal(title, details, () => startNewThrowCycle(true));
 }
 
@@ -225,11 +289,11 @@ $("btnNewGame").onclick = () => $("setupModal").classList.add("open");
 $("btnPassReady").onclick = () => $("passModal").classList.remove("open");
 $("btnScore").onclick = () => openScoreModal(state.stats);
 $("btnCloseScore").onclick = () => $("scoreModal").classList.remove("open");
-$("btnRoll").onclick = () => { const p = currentPlayer(); if (p?.isHuman) rollDice(p); };
-$("btnTurnSixes").onclick = () => { const p = currentPlayer(); if (p?.isHuman) turnSixes(p); };
-$("btnStay").onclick = () => { const p = currentPlayer(); if (p?.isHuman) finishTurn(p, true); };
-$("btnJoin").onclick = () => { const p = currentPlayer(); if (p) { p.joinedVoluntarily = true; rollDice(p); } };
-$("btnSkipTurn").onclick = () => { const p = currentPlayer(); if (p) { p.finished = true; p.revealed = true; state.turnCursor++; advanceTurn(); } };
+$("btnRoll").onclick = () => { const p = state.players[state.turnOrder[state.turnCursor]]; if (p?.isHuman) rollDice(p); };
+$("btnTurnSixes").onclick = () => { const p = state.players[state.turnOrder[state.turnCursor]]; if (p?.isHuman) turnSixes(p); };
+$("btnStay").onclick = () => { const p = state.players[state.turnOrder[state.turnCursor]]; if (p?.isHuman) finishTurn(p, true); };
+$("btnJoin").onclick = () => { const p = state.players[state.turnOrder[state.turnCursor]]; if (p) { p.joinedVoluntarily = true; rollDice(p); } };
+$("btnSkipTurn").onclick = () => { const p = state.players[state.turnOrder[state.turnCursor]]; if (p) { p.finished = true; p.revealed = true; state.turnCursor++; advanceTurn(); } };
 
 loadStats();
 renderSetup(startGameFromSetup);
