@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>RiK Schocken – Ruhe im Kartong</title>
+  <link rel="stylesheet" href="css/styles.css" />
+</head>
+<body>
+  <div id="app">
+    <header class="topbar">
+      <div class="brand">
+        <img src="assets/rik-logo.png" alt="RiK" class="brand-logo" onerror="this.style.display='none'" />
+        <span class="rik-badge-mini">RiK</span>
+        <span class="brand-title">Schocken</span>
+      </div>
+      <div class="status-pills">
+        <div class="pill" id="phasePill">1. Hälfte</div>
+        <div class="pill" id="poolPill">Mitte: <strong>13</strong> Deckel</div>
+        <div class="pill" id="maxRollsPill">Würfe: <strong>– / 3</strong></div>
+      </div>
+      <div class="top-actions">
+        <button id="btnScore" class="btn small secondary">Kasse / Klassenbuch</button>
+        <button id="btnNewGame" class="btn small secondary">Neues Spiel</button>
+      </div>
+    </header>
+
+    <main class="table-viewport">
+      <div class="casino-table" id="casinoTable">
+        <div class="table-felt">
+          <div class="table-center">
+            <div class="deckel-stack" id="deckelStack">
+              <div class="deckel-count"><span id="centerDeckelCount">13</span></div>
+              <div class="deckel-label">DECKEL</div>
+            </div>
+            <div class="table-banner" id="tableBanner">Bereit zum Anwurf</div>
+          </div>
+          <div class="seats-layer" id="seatsLayer"></div>
+        </div>
+      </div>
+    </main>
+
+    <footer class="control-dock">
+      <div class="dock-info">
+        <div class="active-player-name" id="activePlayerLabel">–</div>
+        <div class="active-hint" id="hintLabel">Wähle die Spieler im Setup aus.</div>
+      </div>
+      <div class="my-dice-area" id="myDiceArea"></div>
+      <div class="dock-buttons" id="dockButtons">
+        <button id="btnRoll" class="btn primary" disabled>Würfeln</button>
+        <button id="btnTurnSixes" class="btn gold" disabled>6en → RiK drehen</button>
+        <button id="btnStay" class="btn secondary" disabled>Stehen lassen / Fertig</button>
+        <button id="btnJoin" class="btn danger hidden">Trotzdem mitwürfeln</button>
+        <button id="btnSkipTurn" class="btn secondary hidden">Aussetzen</button>
+      </div>
+    </footer>
+  </div>
+
+  <div id="fxOverlay" class="fx-overlay hidden">
+    <div id="fxText" class="fx-text">SCHOCK AUS!</div>
+    <div id="fxSub" class="fx-sub"></div>
+  </div>
+
+  <div id="setupModal" class="modal open">
+    <div class="modal-box">
+      <div class="setup-header">
+        <img src="assets/badge-names.png" alt="RiK Badge" class="setup-badge" onerror="this.style.display='none'" />
+        <div>
+          <h1 class="comic-title">RiK SCHOCKEN</h1>
+          <p class="subtitle">Ruhe im Kartong – Wähle deine Runde (Spielstile bleiben geheim).</p>
+        </div>
+      </div>
+      <div class="setup-list" id="setupList"></div>
+      <div class="modal-footer">
+        <button id="btnStartGame" class="btn primary big">Runde starten</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="passModal" class="modal">
+    <div class="modal-box center">
+      <h2 class="comic-title small">Weitergeben!</h2>
+      <p id="passText">Nächster Spieler ist dran.</p>
+      <button id="btnPassReady" class="btn primary big">Ich bin bereit</button>
+    </div>
+  </div>
+
+  <div id="scoreModal" class="modal">
+    <div class="modal-box">
+      <h2 class="comic-title small">Kasse & Klassenbuch</h2>
+      <p class="subtitle">Niederlage / Blattschuss = 5 € · 3× Schock Aus im 1. Wurf = 5 € (Zähler springt auf 0)</p>
+      <div id="scoreTableWrap"></div>
+      <div class="modal-footer">
+        <button id="btnCloseScore" class="btn secondary">Schließen</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="roundModal" class="modal">
+    <div class="modal-box center">
+      <h2 id="roundModalTitle" class="comic-title small">Ergebnis</h2>
+      <p id="roundModalText"></p>
+      <div id="roundModalDetails" class="round-details"></div>
+      <button id="btnRoundContinue" class="btn primary big">Weiter</button>
+    </div>
+  </div>
+
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>
