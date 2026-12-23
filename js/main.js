@@ -13,6 +13,15 @@ const state = {
   phase: "setup", stats: {}
 };
 
+function shuffleArray(arr) {
+  const copy = [...arr];
+  for (let i = copy.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy;
+}
+
 function loadStats() {
   try { const raw = localStorage.getItem(STORAGE_KEY); if (raw) state.stats = JSON.parse(raw); } catch (_) {}
   ROSTER.forEach((p) => { if (!state.stats[p.name]) state.stats[p.name] = { euro: 0, kb: 0, roundsLost: 0 }; });
@@ -22,21 +31,22 @@ function saveStats() {
 }
 
 function startGameFromSetup() {
-  const players = [];
+  const chosen = [];
   document.querySelectorAll(".setup-check").forEach((chk) => {
     if (!chk.checked) return;
     const idx = Number(chk.dataset.idx);
     const type = document.querySelector(`.setup-type[data-idx="${idx}"]`).value;
-    players.push({
+    chosen.push({
       ...ROSTER[idx], isHuman: type === "human", deckel: 0, dice: [], held: [false, false, false],
       rollsUsed: 0, finished: false, stayedFull: false, joinedVoluntarily: false, hasJoinedThisGame: false,
-      overRolled: false, turnedSixes: false, flippingSix: false, shaking: false,
+      overRolled: false, turnedSixes: false, mustRollAfterTurn: false, flippingSix: false, shaking: false,
       hand: null, finishOrder: 0, revealed: false, peekRevealed: false, comment: ""
     });
   });
-  if (players.length < 2) return alert("Bitte mindestens 2 Spieler auswählen.");
+  if (chosen.length < 2) return alert("Bitte mindestens 2 Spieler auswählen.");
 
-  state.players = players; state.half = 1; state.halfLosers = []; state.finalists = [];
+  state.players = shuffleArray(chosen);
+  state.half = 1; state.halfLosers = []; state.finalists = [];
   state.half1LoserIdx = null; state.isFirstCycleOfHalf = true; state.justEmptiedPool = false;
   state.roundStarterIdx = 0; state.centerDeckel = 13;
   $("setupModal").classList.remove("open");
@@ -52,8 +62,8 @@ function startNewThrowCycle(resetBanner = false) {
   state.phase = "playing"; state.firstPlayerSetMax = false; state.maxRollsAllowed = 3; state.finishCounter = 0;
   state.players.forEach((p) => Object.assign(p, {
     dice: [], held: [false, false, false], rollsUsed: 0, finished: false, stayedFull: false,
-    joinedVoluntarily: false, overRolled: false, turnedSixes: false, flippingSix: false, shaking: false,
-    hand: null, finishOrder: 0, revealed: false, peekRevealed: false, comment: ""
+    joinedVoluntarily: false, overRolled: false, turnedSixes: false, mustRollAfterTurn: false,
+    flippingSix: false, shaking: false, hand: null, finishOrder: 0, revealed: false, peekRevealed: false, comment: ""
   }));
 
   const n = state.players.length;
@@ -92,13 +102,11 @@ function advanceTurn() {
   const mustPlay = state.eligibleSet.has(idx);
   if (!mustPlay) {
     if (!p.isHuman && canJoinAtMoment(p, state)) {
-      p.joinedVoluntarily = true;
-      p.hasJoinedThisGame = true;
+      p.joinedVoluntarily = true; p.hasJoinedThisGame = true;
       p.comment = p.style === "eugen" ? "Ich geh mit!" : "Huch, ich würfel mit!";
       runAi(p);
       return;
     }
-    // Menschliche & andere KI setzen automatisch aus
     p.finished = true; p.revealed = true; state.turnCursor++;
     setTimeout(advanceTurn, 160);
     return;
@@ -116,6 +124,7 @@ function advanceTurn() {
 
 function rollDice(p) {
   p.shaking = true;
+  p.mustRollAfterTurn = false;
   p.dice = p.rollsUsed === 0 ? [randDie(), randDie(), randDie()] : p.dice.map((v, i) => (p.held[i] ? v : randDie()));
   if (p.rollsUsed === 0) p.held = [false, false, false];
   p.rollsUsed++;
@@ -131,21 +140,22 @@ function rollDice(p) {
 }
 
 function turnSixes(p) {
-  if (p.rollsUsed < 1 || p.rollsUsed > 2) return;
+  const limit = state.firstPlayerSetMax ? state.maxRollsAllowed : 3;
+  if (p.rollsUsed < 1 || p.rollsUsed >= 3 || p.rollsUsed >= limit || p.turnedSixes) return;
   const sixes = p.dice.map((v, i) => (v === 6 ? i : -1)).filter((i) => i >= 0);
   if (sixes.length >= 2) {
     p.dice[sixes[0]] = 1; p.held[sixes[0]] = true;
     if (sixes.length === 3) { p.dice[sixes[1]] = 1; p.held[sixes[1]] = true; p.comment = "3×6 → 2×RiK!"; }
     else p.comment = "2×6 → RiK!";
-    p.turnedSixes = true; p.flippingSix = true; p.hand = evaluateHand(p.dice);
-    showFx("6 → RiK!", `${p.name} dreht die Würfel!`, "normal");
+    p.turnedSixes = true; p.mustRollAfterTurn = true; p.flippingSix = true; p.hand = evaluateHand(p.dice);
+    showFx("6 → RiK!", `${p.name} muss noch einmal würfeln!`, "normal");
     syncUi();
     setTimeout(() => { p.flippingSix = false; syncUi(); }, 950);
   }
 }
 
 function finishTurn(p, stayedFull = false) {
-  if (p.rollsUsed === 0) return;
+  if (p.rollsUsed === 0 || p.mustRollAfterTurn) return;
   p.stayedFull = stayedFull; p.hand = evaluateHand(p.dice); p.finished = true; p.finishOrder = ++state.finishCounter;
   const isFirstPlayer = !state.firstPlayerSetMax && state.eligibleSet.has(state.players.indexOf(p));
   if (isFirstPlayer) {
@@ -165,7 +175,6 @@ function finishTurn(p, stayedFull = false) {
     saveStats();
   }
 
-  // Kleine Straße im 1. Wurf stehen gelassen -> Kommentar von einem anderen Mitspieler
   if (p.hand.isSmallStreet && stayedFull && p.rollsUsed === 1 && !p.overRolled) {
     const others = state.players.filter((x) => x !== p);
     if (others.length > 0) {
@@ -253,10 +262,7 @@ function handleHalfLoss(loser, details) {
   const idx = state.players.indexOf(loser);
   let title = "";
   if (state.half === 1) {
-    state.halfLosers.push(idx);
-    state.half1LoserIdx = idx;
-    state.half = 2;
-    state.isFirstCycleOfHalf = true;
+    state.halfLosers.push(idx); state.half1LoserIdx = idx; state.half = 2; state.isFirstCycleOfHalf = true;
     title = `1. Hälfte verloren: ${loser.name} (roter Deckel)`;
   } else if (state.half === 2) {
     state.halfLosers.push(idx);
@@ -267,10 +273,8 @@ function handleHalfLoss(loser, details) {
       state.half = 1; state.halfLosers = []; state.finalists = []; state.half1LoserIdx = null;
       state.isFirstCycleOfHalf = true; state.roundStarterIdx = idx;
     } else {
-      state.half = 3;
-      state.finalists = [...state.halfLosers];
-      state.isFirstCycleOfHalf = true;
-      state.roundStarterIdx = state.half1LoserIdx; // Verlierer der 1. Hälfte beginnt im Finale
+      state.half = 3; state.finalists = [...state.halfLosers]; state.isFirstCycleOfHalf = true;
+      state.roundStarterIdx = state.half1LoserIdx;
       title = `2. Hälfte verloren: ${loser.name} – Finale!`;
     }
   } else {
@@ -291,7 +295,7 @@ $("btnScore").onclick = () => openScoreModal(state.stats);
 $("btnCloseScore").onclick = () => $("scoreModal").classList.remove("open");
 $("btnRoll").onclick = () => { const p = state.players[state.turnOrder[state.turnCursor]]; if (p?.isHuman) rollDice(p); };
 $("btnTurnSixes").onclick = () => { const p = state.players[state.turnOrder[state.turnCursor]]; if (p?.isHuman) turnSixes(p); };
-$("btnStay").onclick = () => { const p = state.players[state.turnOrder[state.turnCursor]]; if (p?.isHuman) finishTurn(p, true); };
+$("btnStay").onclick = () => { const p = state.players[state.turnOrder[state.turnCursor]]; if (p?.isHuman && !p.mustRollAfterTurn) finishTurn(p, true); };
 $("btnJoin").onclick = () => { const p = state.players[state.turnOrder[state.turnCursor]]; if (p) { p.joinedVoluntarily = true; rollDice(p); } };
 $("btnSkipTurn").onclick = () => { const p = state.players[state.turnOrder[state.turnCursor]]; if (p) { p.finished = true; p.revealed = true; state.turnCursor++; advanceTurn(); } };
 
