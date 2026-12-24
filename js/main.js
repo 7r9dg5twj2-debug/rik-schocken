@@ -1,17 +1,125 @@
 import { ROSTER, STORAGE_KEY, PENALTY_EURO, KB_THRESHOLD } from "./config.js";
 import { randDie, evaluateHand, compareHands, capDeckel } from "./engine.js";
 import { canJoinAtMoment, pickTillQuote, decideAiAction } from "./ai.js";
-import { renderAll, renderSetup, setBanner, showFx, updateDockButtons, openPassModal, openRoundModal, openScoreModal } from "./ui.js";
+import {
+  renderAll, renderSetup, setBanner, showFx, resetFxQueue, flyComment, flyDeckel,
+  spawnSeatFireworks, spawnSadFart, updateDockButtons, openPassModal, openScoreModal
+} from "./ui.js";
 
 const $ = (id) => document.getElementById(id);
+const COMMENT_MS = 5000;
+const LOCAL_SHOCK_MS = 3000;
+const SHAKE_MS = 1200;
+const AI_THINK_MS = 1350;
+const AI_STEP_MS = 1500;
 
 const state = {
   players: [], centerDeckel: 13, half: 1, halfLosers: [], finalists: [],
   half1LoserIdx: null, isFirstCycleOfHalf: true, justEmptiedPool: false,
   roundStarterIdx: 0, turnOrder: [], turnCursor: 0, maxRollsAllowed: 3,
   firstPlayerSetMax: false, finishCounter: 0, eligibleSet: new Set(),
-  phase: "setup", stats: {}
+  bestSeatIdx: null, worstSeatIdx: null, cycleCount: 0,
+  phase: "setup", stats: {}, log: [], throwLog: [], throwLogSeq: 0
 };
+
+function addLog(entry) {
+  const phaseLabel = state.half === 3 ? "FINALE" : `H${state.half}`;
+  state.log.push(`[${phaseLabel} #${Math.max(state.cycleCount, 1)}] ${entry}`);
+  if (state.log.length > 200) state.log.shift();
+}
+
+function formatDiceSnapshot(p) {
+  if (!p.dice || !p.dice.length) return "";
+  const parts = p.dice.map((v, i) => (p.held?.[i] ? `${v}*` : `${v}`));
+  return `${parts.join("-")} (${p.hand?.label || ""})`;
+}
+
+function formatHeldValues(p) {
+  if (!p.dice || !p.held) return "";
+  const vals = p.dice.filter((_, i) => p.held[i]);
+  return vals.length ? vals.join(",") : "–";
+}
+
+function recordThrowLog(p, action) {
+  const idx = state.players.indexOf(p);
+  const pos = `${state.turnCursor + 1}/${state.turnOrder.length || state.players.length}`;
+  const player1 = state.players[0];
+  const allDeckel = state.players.map((pl, i) => `${i === 0 ? "S1:" : ""}${pl.name}=${pl.deckel}`).join(", ");
+  const snap = formatDiceSnapshot(p);
+  const heldVals = formatHeldValues(p);
+
+  let entry = state.throwLog.find((x) => x._cycle === state.cycleCount && x._playerIdx === idx && !x._closed);
+  if (!entry) {
+    entry = {
+      id: ++state.throwLogSeq,
+      _cycle: state.cycleCount,
+      _playerIdx: idx,
+      _closed: false,
+      _heldParts: [],
+      player: p.name,
+      position: pos,
+      roll1: "",
+      roll2: "",
+      roll3: "",
+      heldOut: "–",
+      player1Deckel: player1 ? player1.deckel : 0,
+      centerDeckel: state.centerDeckel,
+      allDeckel,
+      action,
+      comment: ""
+    };
+    state.throwLog.push(entry);
+    if (state.throwLog.length > 400) state.throwLog.shift();
+  }
+
+  if (p.rollsUsed === 1 && !entry.roll1) entry.roll1 = snap;
+  else if (p.rollsUsed === 2 && !entry.roll2) entry.roll2 = snap;
+  else if (p.rollsUsed >= 3) entry.roll3 = snap;
+
+  if (heldVals !== "–") {
+    const tag = `W${p.rollsUsed}:${heldVals}`;
+    if (!entry._heldParts.includes(tag)) entry._heldParts.push(tag);
+    entry.heldOut = entry._heldParts.join("; ");
+  }
+
+  entry.player1Deckel = player1 ? player1.deckel : 0;
+  entry.centerDeckel = state.centerDeckel;
+  entry.allDeckel = allDeckel;
+  entry.action = action;
+  if (action === "stehen gelassen" || action === "fertig" || action === "zu oft") {
+    entry._closed = true;
+  }
+}
+
+function clearPlayerTimers() {
+  state.players.forEach((p) => {
+    if (p._commentTimer) clearTimeout(p._commentTimer);
+    if (p._shockTimer) clearTimeout(p._shockTimer);
+    if (p._liftTimer) clearTimeout(p._liftTimer);
+    if (p._aiWatchdog) clearTimeout(p._aiWatchdog);
+  });
+}
+
+function setComment(player, text, duration = COMMENT_MS) {
+  if (!player) return;
+  player.comment = text;
+  if (player._commentTimer) clearTimeout(player._commentTimer);
+  syncUi();
+  player._commentTimer = setTimeout(() => {
+    player.comment = "";
+    syncUi();
+  }, duration);
+}
+
+function triggerLocalShockFx(player, text) {
+  player.shockFxText = text;
+  if (player._shockTimer) clearTimeout(player._shockTimer);
+  syncUi();
+  player._shockTimer = setTimeout(() => {
+    player.shockFxText = "";
+    syncUi();
+  }, LOCAL_SHOCK_MS);
+}
 
 function shuffleArray(arr) {
   const copy = [...arr];
@@ -31,6 +139,9 @@ function saveStats() {
 }
 
 function startGameFromSetup() {
+  clearPlayerTimers();
+  resetFxQueue();
+
   const chosen = [];
   document.querySelectorAll(".setup-check").forEach((chk) => {
     if (!chk.checked) return;
@@ -38,9 +149,10 @@ function startGameFromSetup() {
     const type = document.querySelector(`.setup-type[data-idx="${idx}"]`).value;
     chosen.push({
       ...ROSTER[idx], isHuman: type === "human", deckel: 0, dice: [], held: [false, false, false],
-      rollsUsed: 0, finished: false, stayedFull: false, joinedVoluntarily: false, hasJoinedThisGame: false,
-      overRolled: false, turnedSixes: false, mustRollAfterTurn: false, flippingSix: false, shaking: false,
-      hand: null, finishOrder: 0, revealed: false, peekRevealed: false, comment: ""
+      hadHeldOne: false, rollsUsed: 0, finished: false, stayedFull: false, joinedVoluntarily: false,
+      hasJoinedThisGame: false, overRolled: false, turnedSixes: false, mustRollAfterTurn: false,
+      flippingSix: false, shaking: false, hand: null, finishOrder: 0, revealed: false, cupLifted: false,
+      comment: "", shockFxText: ""
     });
   });
   if (chosen.length < 2) return alert("Bitte mindestens 2 Spieler auswählen.");
@@ -48,9 +160,11 @@ function startGameFromSetup() {
   state.players = shuffleArray(chosen);
   state.half = 1; state.halfLosers = []; state.finalists = [];
   state.half1LoserIdx = null; state.isFirstCycleOfHalf = true; state.justEmptiedPool = false;
-  state.roundStarterIdx = 0; state.centerDeckel = 13;
+  state.bestSeatIdx = null; state.worstSeatIdx = null; state.cycleCount = 0;
+  state.roundStarterIdx = 0; state.centerDeckel = 13; state.log = []; state.throwLog = []; state.throwLogSeq = 0;
+  addLog(`Spiel gestartet mit ${state.players.map((p) => p.name).join(", ")}.`);
   $("setupModal").classList.remove("open");
-  startNewThrowCycle(true);
+  startNewThrowCycle(false);
 }
 
 function getEligibleIndices() {
@@ -59,41 +173,93 @@ function getEligibleIndices() {
 }
 
 function startNewThrowCycle(resetBanner = false) {
+  clearPlayerTimers();
+  state.cycleCount++;
   state.phase = "playing"; state.firstPlayerSetMax = false; state.maxRollsAllowed = 3; state.finishCounter = 0;
-  state.players.forEach((p) => Object.assign(p, {
-    dice: [], held: [false, false, false], rollsUsed: 0, finished: false, stayedFull: false,
-    joinedVoluntarily: false, overRolled: false, turnedSixes: false, mustRollAfterTurn: false,
-    flippingSix: false, shaking: false, hand: null, finishOrder: 0, revealed: false, peekRevealed: false, comment: ""
-  }));
+  state.bestSeatIdx = null; state.worstSeatIdx = null;
+  state.eligibleSet = new Set(getEligibleIndices());
+
+  state.players.forEach((p, idx) => {
+    const mustPlay = state.eligibleSet.has(idx) && (state.half !== 3 || state.finalists.includes(idx));
+    const dice = mustPlay ? [randDie(), randDie(), randDie()] : [];
+    Object.assign(p, {
+      dice,
+      held: [false, false, false],
+      hadHeldOne: false,
+      rollsUsed: mustPlay ? 1 : 0,
+      finished: !mustPlay,
+      stayedFull: false,
+      joinedVoluntarily: false,
+      overRolled: false,
+      turnedSixes: false,
+      mustRollAfterTurn: false,
+      flippingSix: false,
+      shaking: mustPlay,
+      hand: mustPlay ? evaluateHand(dice) : null,
+      finishOrder: 0,
+      revealed: false,
+      cupLifted: false,
+      comment: "",
+      shockFxText: ""
+    });
+  });
 
   const n = state.players.length;
-  state.turnOrder = Array.from({ length: n }, (_, step) => (state.roundStarterIdx + step) % n);
+  const safeStart = state.half === 3 && state.finalists.length > 0
+    ? (state.finalists.includes(state.roundStarterIdx) ? state.roundStarterIdx : state.finalists[0])
+    : (state.roundStarterIdx % n);
+  state.turnOrder = Array.from({ length: n }, (_, step) => (safeStart + step) % n);
   state.turnCursor = 0;
-  state.eligibleSet = new Set(getEligibleIndices());
-  if (resetBanner) setBanner(state.half === 3 ? "FINALE startet!" : `${state.half}. Hälfte startet!`);
+  if (resetBanner) setBanner("");
   syncUi();
-  advanceTurn();
+  setTimeout(() => {
+    state.players.forEach((p) => { p.shaking = false; });
+    syncUi();
+    advanceTurn();
+  }, SHAKE_MS);
 }
 
 function syncUi() {
   const idx = state.turnOrder[state.turnCursor];
   const p = state.players[idx];
-  renderAll(state, { onHoldToggle: syncUi });
+  renderAll(state, {
+    onHoldToggle: syncUi,
+    onHoldChange: (pl) => {
+      if (pl.dice.some((v, i) => v === 1 && pl.held[i])) pl.hadHeldOne = true;
+      recordThrowLog(pl, `Wurf ${pl.rollsUsed} (gehalten)`);
+      syncUi();
+    }
+  });
   updateDockButtons(p, state.eligibleSet.has(idx), state);
 }
 
 function triggerTillCommentIfPresent() {
   const till = state.players.find((x) => x.name === "Till");
   if (till && Math.random() < 0.55) {
-    till.comment = pickTillQuote();
-    setTimeout(() => { till.comment = ""; syncUi(); }, 2400);
+    setComment(till, pickTillQuote());
   }
 }
 
+function liftCupForPlayer(p, ms = 2200) {
+  p.cupLifted = true;
+  syncUi();
+  if (p._liftTimer) clearTimeout(p._liftTimer);
+  p._liftTimer = setTimeout(() => {
+    if (!p.finished) {
+      p.cupLifted = false;
+      syncUi();
+    }
+  }, ms);
+}
+
 function advanceTurn() {
-  if (state.turnCursor >= state.turnOrder.length) return startRevealSequence();
+  if (!state.turnOrder.length || state.turnCursor >= state.turnOrder.length) return startRevealSequence();
   const idx = state.turnOrder[state.turnCursor];
   const p = state.players[idx];
+  if (!p) {
+    state.turnCursor++;
+    return advanceTurn();
+  }
 
   if (state.half === 3 && !state.finalists.includes(idx)) {
     p.finished = true; p.revealed = true; state.turnCursor++; return advanceTurn();
@@ -101,18 +267,33 @@ function advanceTurn() {
 
   const mustPlay = state.eligibleSet.has(idx);
   if (!mustPlay) {
-    if (!p.isHuman && canJoinAtMoment(p, state)) {
+    if (state.phase === "playing" && state.half !== 3 && !p.isHuman && canJoinAtMoment(p, state)) {
       p.joinedVoluntarily = true; p.hasJoinedThisGame = true;
-      p.comment = p.style === "eugen" ? "Ich geh mit!" : "Huch, ich würfel mit!";
+      p.finished = false;
+      p.dice = [randDie(), randDie(), randDie()];
+      p.held = [false, false, false];
+      p.hadHeldOne = false;
+      p.rollsUsed = 1;
+      p.hand = evaluateHand(p.dice);
+      recordThrowLog(p, "freiwillig eingestiegen");
+      setComment(p, p.style === "eugen" ? "Ich geh mit!" : "Huch, ich würfel mit!");
+      addLog(`${p.name} steigt freiwillig ein.`);
+      liftCupForPlayer(p, 2200);
       runAi(p);
       return;
     }
     p.finished = true; p.revealed = true; state.turnCursor++;
-    setTimeout(advanceTurn, 160);
+    setTimeout(advanceTurn, 320);
     return;
   }
 
+  if (p.rollsUsed === 1 && p.dice.length === 3) {
+    recordThrowLog(p, "Wurf 1 (Start)");
+  }
+
   if (p.name === "Martin") triggerTillCommentIfPresent();
+
+  liftCupForPlayer(p, 2200);
 
   if (p.isHuman) {
     if (state.players.filter((x) => x.isHuman).length > 1) openPassModal(p.name);
@@ -123,40 +304,72 @@ function advanceTurn() {
 }
 
 function rollDice(p) {
+  if (p.finished) return;
+  const limit = state.firstPlayerSetMax ? state.maxRollsAllowed : 3;
+  const isFinalRoll = p.rollsUsed + 1 >= limit;
+
+  const prevHeld = p.rollsUsed === 0 ? [false, false, false] : [...p.held];
+  const prevHand = p.hand;
+
   p.shaking = true;
   p.mustRollAfterTurn = false;
-  p.dice = p.rollsUsed === 0 ? [randDie(), randDie(), randDie()] : p.dice.map((v, i) => (p.held[i] ? v : randDie()));
-  if (p.rollsUsed === 0) p.held = [false, false, false];
+  p.dice = p.rollsUsed === 0 ? [randDie(), randDie(), randDie()] : p.dice.map((v, i) => (prevHeld[i] ? v : randDie()));
+  if (p.rollsUsed === 0) {
+    p.held = [false, false, false];
+    p.hadHeldOne = false;
+  } else if (prevHeld.some((h, i) => h && p.dice[i] === 1)) {
+    p.hadHeldOne = true;
+  }
+
   p.rollsUsed++;
-  p.hand = evaluateHand(p.dice);
+  p.hand = evaluateHand(p.dice, { held: p.held, hadHeldOne: p.hadHeldOne, prevHand });
+  p.cupLifted = !isFinalRoll;
+  recordThrowLog(p, `Wurf ${p.rollsUsed}`);
   syncUi();
-  setTimeout(() => { p.shaking = false; syncUi(); }, 450);
+  setTimeout(() => { p.shaking = false; syncUi(); }, SHAKE_MS);
 
   if (state.firstPlayerSetMax && p.rollsUsed > state.maxRollsAllowed) {
-    p.overRolled = true; p.comment = "Zu oft gewürfelt!";
+    p.overRolled = true; setComment(p, "Zu oft gewürfelt!");
     return finishTurn(p);
   }
-  if (p.rollsUsed >= (state.firstPlayerSetMax ? state.maxRollsAllowed : 3)) finishTurn(p);
+  if (p.rollsUsed >= limit) finishTurn(p);
 }
 
 function turnSixes(p) {
+  if (p.finished) return;
   const limit = state.firstPlayerSetMax ? state.maxRollsAllowed : 3;
   if (p.rollsUsed < 1 || p.rollsUsed >= 3 || p.rollsUsed >= limit || p.turnedSixes) return;
   const sixes = p.dice.map((v, i) => (v === 6 ? i : -1)).filter((i) => i >= 0);
   if (sixes.length >= 2) {
     p.dice[sixes[0]] = 1; p.held[sixes[0]] = true;
-    if (sixes.length === 3) { p.dice[sixes[1]] = 1; p.held[sixes[1]] = true; p.comment = "3×6 → 2×RiK!"; }
-    else p.comment = "2×6 → RiK!";
-    p.turnedSixes = true; p.mustRollAfterTurn = true; p.flippingSix = true; p.hand = evaluateHand(p.dice);
-    showFx("6 → RiK!", `${p.name} muss noch einmal würfeln!`, "normal");
+    if (sixes.length === 3) { p.dice[sixes[1]] = 1; p.held[sixes[1]] = true; setComment(p, "3×6 → 2×RiK!"); }
+    else setComment(p, "2×6 → RiK!");
+    p.hadHeldOne = true;
+    p.turnedSixes = true; p.mustRollAfterTurn = true; p.flippingSix = true; p.cupLifted = true;
+    p.hand = evaluateHand(p.dice, { held: p.held, hadHeldOne: true, prevHand: p.hand });
+    recordThrowLog(p, "6en → RiK");
+    triggerLocalShockFx(p, "6 → RiK!");
     syncUi();
-    setTimeout(() => { p.flippingSix = false; syncUi(); }, 950);
+    setTimeout(() => { p.flippingSix = false; syncUi(); }, 1550);
   }
 }
 
 function finishTurn(p, stayedFull = false) {
-  if (p.rollsUsed === 0 || p.mustRollAfterTurn) return;
-  p.stayedFull = stayedFull; p.hand = evaluateHand(p.dice); p.finished = true; p.finishOrder = ++state.finishCounter;
+  if (p.finished || p.rollsUsed === 0 || p.mustRollAfterTurn) return;
+  if (p._aiWatchdog) { clearTimeout(p._aiWatchdog); p._aiWatchdog = null; }
+
+  const limit = state.firstPlayerSetMax ? state.maxRollsAllowed : 3;
+  const couldStillRoll = p.rollsUsed < limit && (p.rollsUsed === 1 || p.rollsUsed === 2);
+
+  p.stayedFull = stayedFull;
+  p.hand = evaluateHand(p.dice, { held: p.held, hadHeldOne: p.hadHeldOne, prevHand: p.hand });
+  p.finished = true;
+  p.cupLifted = stayedFull;
+  p.finishOrder = ++state.finishCounter;
+
+  const actionLabel = p.overRolled ? "zu oft" : (stayedFull ? "stehen gelassen" : "fertig");
+  recordThrowLog(p, actionLabel);
+
   const isFirstPlayer = !state.firstPlayerSetMax && state.eligibleSet.has(state.players.indexOf(p));
   if (isFirstPlayer) {
     state.firstPlayerSetMax = true; state.maxRollsAllowed = p.rollsUsed;
@@ -165,138 +378,198 @@ function finishTurn(p, stayedFull = false) {
   if (p.hand.isSchockAus && p.rollsUsed === 1 && !p.overRolled) {
     const st = state.stats[p.name];
     st.kb++;
-    if (st.kb >= KB_THRESHOLD) { st.kb = 0; st.euro += PENALTY_EURO; p.comment = "3. Klassenbuch = 5€!"; }
-    else p.comment = `Klassenbuch (${st.kb}/${KB_THRESHOLD})!`;
-    const chris = state.players.find((x) => x.name === "Chris");
-    if (chris && chris !== p) {
-      chris.comment = "Haha, Klassenbucheintrag!";
-      setTimeout(() => { chris.comment = ""; syncUi(); }, 2800);
+    if (st.kb >= KB_THRESHOLD) {
+      st.kb = 0; st.euro += PENALTY_EURO;
+      setComment(p, "3. Klassenbuch = 5€!");
+      addLog(`${p.name}: 3. Klassenbuch → ${PENALTY_EURO} € Strafe.`);
+    } else {
+      setComment(p, `Klassenbuch (${st.kb}/${KB_THRESHOLD})!`);
+      addLog(`${p.name}: Schock Aus im 1. Wurf → Klassenbuch ${st.kb}/${KB_THRESHOLD}.`);
     }
+    const chris = state.players.find((x) => x.name === "Chris");
+    if (chris && chris !== p) setComment(chris, "Haha, Klassenbucheintrag!");
     saveStats();
   }
 
-  if (p.hand.isSmallStreet && stayedFull && p.rollsUsed === 1 && !p.overRolled) {
-    const others = state.players.filter((x) => x !== p);
+  if (p.hand.isSmallStreet && stayedFull && couldStillRoll && !p.overRolled) {
+    const targetIdx = state.players.indexOf(p);
+    const others = state.players.map((x, idx) => ({ x, idx })).filter(({ x }) => x !== p);
     if (others.length > 0) {
       const speaker = others[Math.floor(Math.random() * others.length)];
-      speaker.comment = "kleine Straße – großer Schock";
-      setTimeout(() => { speaker.comment = ""; syncUi(); }, 3000);
+      const msg = `Ey ${p.name}, kleine Straße, großer SCHOCK!!!`;
+      flyComment(speaker.idx, targetIdx, state.players.length, msg, COMMENT_MS);
     }
   }
 
   state.turnCursor++;
   syncUi();
-  setTimeout(advanceTurn, 320);
+  setTimeout(advanceTurn, 850);
 }
 
 function runAi(p) {
   const actions = { roll: rollDice, turnSixes, stay: (pl) => finishTurn(pl, true) };
+  if (p._aiWatchdog) clearTimeout(p._aiWatchdog);
+  p._aiWatchdog = setTimeout(() => {
+    if (!p.finished && state.phase === "playing") {
+      p.mustRollAfterTurn = false;
+      addLog(`Watchdog: ${p.name} Zug automatisch beendet.`);
+      finishTurn(p, true);
+    }
+  }, AI_THINK_MS * 6);
+
   const tick = () => {
-    if (p.finished) return;
+    if (p.finished || state.phase !== "playing") return;
     const res = decideAiAction(p, state, actions);
-    if (!res.done) setTimeout(tick, 520);
+    if (!res.done) setTimeout(tick, AI_STEP_MS);
   };
-  setTimeout(tick, 450);
+  setTimeout(tick, AI_THINK_MS);
 }
 
 function startRevealSequence() {
   state.phase = "revealing";
-  const list = state.turnOrder.map((i) => state.players[i]).filter((p) => p.rollsUsed > 0);
+  const list = state.turnOrder
+    .map((i) => state.players[i])
+    .filter((p) => p && p.rollsUsed > 0 && (state.half !== 3 || state.finalists.includes(state.players.indexOf(p))));
   let i = 0;
   const next = () => {
-    if (i >= list.length) return setTimeout(resolveRound, 700);
+    if (i >= list.length) return setTimeout(resolveRound, 1100);
     const p = list[i];
-    const delay = i === 0 ? (p.name === "Chris" ? 100 : 450) : p.revealDelay;
+    const delay = i === 0 ? 350 : Math.max(p.revealDelay, 1600);
     setTimeout(() => {
       p.revealed = true;
-      const isWundertuete = p.stayedFull && p.dice.length === 0;
-      if (!p.isHuman && !isWundertuete) {
-        p.peekRevealed = true;
-        setTimeout(() => { p.peekRevealed = false; syncUi(); }, 2000);
+      p.cupLifted = false;
+      if (p.hand?.isSchockAus && !p.overRolled) {
+        showFx("SCHOCK AUS!", `${p.name} räumt ab!`, "aus");
+      } else if (p.hand?.isSchock && !p.overRolled) {
+        triggerLocalShockFx(p, p.hand.label);
       }
-      if (p.hand?.isSchockAus && !p.overRolled) showFx("SCHOCK AUS!", `${p.name} räumt ab!`, "aus");
-      else if (p.hand?.isSchock && !p.overRolled) showFx(p.hand.label, p.name, "normal");
-      else if (p.hand?.isSmallStreet && !p.overRolled) showFx("KLEINE STRASSE", "großer Schock!", "normal");
       syncUi(); i++; next();
     }, delay);
   };
   next();
 }
 
+function findSameHandLaterPlayer(active) {
+  let pair = null;
+  for (let i = 0; i < active.length; i++) {
+    for (let j = i + 1; j < active.length; j++) {
+      const a = active[i];
+      const b = active[j];
+      if (!a.overRolled && !b.overRolled && compareHands(a, b) === 0) {
+        const later = (a.finishOrder || 0) >= (b.finishOrder || 0) ? a : b;
+        const earlier = later === a ? b : a;
+        if (!pair || (later.finishOrder || 0) > (pair.later.finishOrder || 0)) {
+          pair = { earlier, later };
+        }
+      }
+    }
+  }
+  return pair;
+}
+
 function resolveRound() {
-  const active = state.players.filter((p) => p.rollsUsed > 0);
+  const active = state.players.filter((p, idx) => p.rollsUsed > 0 && (state.half !== 3 || state.finalists.includes(idx)));
   if (active.length < 2) return startNewThrowCycle(false);
   const sorted = [...active].sort(compareHands);
   const lowest = sorted[0], highest = sorted[sorted.length - 1];
-  let details = `Höchster: <b>${highest.name}</b> (${highest.hand.label})<br/>Niedrigster: <b>${lowest.name}</b> (${lowest.overRolled ? "Zu oft gewürfelt" : lowest.hand.label})<br/>`;
+
+  const bestIdx = state.players.indexOf(highest);
+  const worstIdx = state.players.indexOf(lowest);
+  state.bestSeatIdx = bestIdx;
+  state.worstSeatIdx = worstIdx;
+
+  const samePair = findSameHandLaterPlayer(active);
+  if (samePair) {
+    const fromIdx = state.players.indexOf(samePair.earlier);
+    const toIdx = state.players.indexOf(samePair.later);
+    flyComment(fromIdx, toIdx, state.players.length, "Mit ist Shit 💩", COMMENT_MS);
+    showFx("MIT IST SHIT 💩", `${samePair.later.name} (gleicher Wurf wie ${samePair.earlier.name})`, "normal");
+    addLog(`Mit ist Shit: ${samePair.later.name} (nach ${samePair.earlier.name}).`);
+  }
 
   state.justEmptiedPool = false;
 
   if (highest.hand.isSchockAus && !highest.overRolled) {
-    return handleHalfLoss(lowest, details + `<br/><b>${highest.name} hat Schock Aus!</b>`);
+    addLog(`Schock Aus durch ${highest.name} → ${lowest.name} verliert Hälfte.`);
+    syncUi();
+    spawnSeatFireworks(bestIdx);
+    spawnSadFart(worstIdx);
+    return handleHalfLoss(lowest);
   }
 
   let give = highest.hand.deckel;
+  const targetTray = $(`deckel-tray-${worstIdx}`);
   if (state.centerDeckel > 0) {
     give = capDeckel(give, state.centerDeckel);
+    flyDeckel($("deckelTower"), targetTray, give, false);
     state.centerDeckel -= give; lowest.deckel += give;
     if (state.centerDeckel === 0) state.justEmptiedPool = true;
-    details += `<br/>${lowest.name} bekommt <b>${give} Deckel</b> aus der Mitte.`;
+    addLog(`${highest.name} (${highest.hand.label}) → ${lowest.name} +${give} Deckel aus Mitte.`);
   } else {
     const giver = [...sorted].reverse().find((p) => p.deckel > 0 && p !== lowest);
     if (giver) {
+      const giverIdx = state.players.indexOf(giver);
       give = capDeckel(give, giver.deckel);
+      flyDeckel($(`deckel-tray-${giverIdx}`), targetTray, give, state.half1LoserIdx === giverIdx && state.half === 2);
       giver.deckel -= give; lowest.deckel += give;
-      details += `<br/>${giver.name} gibt <b>${give} Deckel</b> an ${lowest.name}.`;
+      addLog(`${giver.name} gibt ${give} Deckel an ${lowest.name}.`);
     }
   }
+
+  syncUi();
+  spawnSeatFireworks(bestIdx);
+  spawnSadFart(worstIdx);
 
   state.isFirstCycleOfHalf = false;
   state.roundStarterIdx = state.players.indexOf(lowest);
   const loser = state.players.find((p) => p.deckel >= 13);
-  if (loser) return handleHalfLoss(loser, details);
-  openRoundModal("Durchgang beendet", details, () => startNewThrowCycle(false));
+  if (loser) return handleHalfLoss(loser);
+  setTimeout(() => startNewThrowCycle(false), 1800);
 }
 
-function handleHalfLoss(loser, details) {
+function handleHalfLoss(loser) {
   const idx = state.players.indexOf(loser);
-  let title = "";
   if (state.half === 1) {
     state.halfLosers.push(idx); state.half1LoserIdx = idx; state.half = 2; state.isFirstCycleOfHalf = true;
-    title = `1. Hälfte verloren: ${loser.name} (roter Deckel)`;
+    state.roundStarterIdx = idx;
+    addLog(`1. Hälfte verloren: ${loser.name} (roter Extra-Deckel).`);
   } else if (state.half === 2) {
     state.halfLosers.push(idx);
     if (state.halfLosers[0] === state.halfLosers[1]) {
       state.stats[loser.name].euro += PENALTY_EURO; state.stats[loser.name].roundsLost++; saveStats();
-      title = `BLATTSCHUSS! ${loser.name} (${PENALTY_EURO} €)`;
       showFx("BLATTSCHUSS!", `${loser.name} zahlt ${PENALTY_EURO} €`, "finale");
+      addLog(`BLATTSCHUSS! ${loser.name} zahlt ${PENALTY_EURO} €.`);
       state.half = 1; state.halfLosers = []; state.finalists = []; state.half1LoserIdx = null;
       state.isFirstCycleOfHalf = true; state.roundStarterIdx = idx;
     } else {
       state.half = 3; state.finalists = [...state.halfLosers]; state.isFirstCycleOfHalf = true;
       state.roundStarterIdx = state.half1LoserIdx;
-      title = `2. Hälfte verloren: ${loser.name} – Finale!`;
+      addLog(`2. Hälfte verloren: ${loser.name} → FINALE.`);
     }
   } else {
     state.stats[loser.name].euro += PENALTY_EURO; state.stats[loser.name].roundsLost++; saveStats();
-    title = `FINALE verloren: ${loser.name} (${PENALTY_EURO} €)`;
     showFx("FINALE VERLOREN!", `${loser.name} zahlt ${PENALTY_EURO} €`, "finale");
+    addLog(`FINALE verloren: ${loser.name} zahlt ${PENALTY_EURO} €.`);
     state.half = 1; state.halfLosers = []; state.finalists = []; state.half1LoserIdx = null;
     state.isFirstCycleOfHalf = true; state.roundStarterIdx = idx;
   }
   state.centerDeckel = 13;
   state.players.forEach((p) => { p.deckel = 0; p.hasJoinedThisGame = false; });
-  openRoundModal(title, details, () => startNewThrowCycle(true));
+  setTimeout(() => startNewThrowCycle(false), 2200);
 }
 
 $("btnNewGame").onclick = () => $("setupModal").classList.add("open");
 $("btnPassReady").onclick = () => $("passModal").classList.remove("open");
-$("btnScore").onclick = () => openScoreModal(state.stats);
+$("btnScore").onclick = () => openScoreModal(state.stats, state.log, state.throwLog);
 $("btnCloseScore").onclick = () => $("scoreModal").classList.remove("open");
 $("btnRoll").onclick = () => { const p = state.players[state.turnOrder[state.turnCursor]]; if (p?.isHuman) rollDice(p); };
 $("btnTurnSixes").onclick = () => { const p = state.players[state.turnOrder[state.turnCursor]]; if (p?.isHuman) turnSixes(p); };
 $("btnStay").onclick = () => { const p = state.players[state.turnOrder[state.turnCursor]]; if (p?.isHuman && !p.mustRollAfterTurn) finishTurn(p, true); };
-$("btnJoin").onclick = () => { const p = state.players[state.turnOrder[state.turnCursor]]; if (p) { p.joinedVoluntarily = true; rollDice(p); } };
+$("btnJoin").onclick = () => {
+  if (state.half === 3) return;
+  const p = state.players[state.turnOrder[state.turnCursor]];
+  if (p) { p.joinedVoluntarily = true; rollDice(p); }
+};
 $("btnSkipTurn").onclick = () => { const p = state.players[state.turnOrder[state.turnCursor]]; if (p) { p.finished = true; p.revealed = true; state.turnCursor++; advanceTurn(); } };
 
 loadStats();

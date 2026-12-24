@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>RiK Schocken – Ruhe im Kartong</title>
+  <title>Ruhe im Karrtong Schocken</title>
   <link rel="stylesheet" href="css/styles.css" />
 </head>
 <body>
@@ -26,19 +26,18 @@
     </header>
 
     <main class="table-viewport">
-      <div class="wood-table" id="woodTable">
-        <div class="wood-surface">
-          <div class="table-center">
-            <img src="assets/rik-logo-tisch.png" alt="RiK Tischlogo" class="table-logo" onerror="this.style.display='none'" />
-            <div class="deckel-stack" id="deckelStack">
-              <div class="deckel-tower" id="deckelTower"></div>
-              <div class="deckel-count"><span id="centerDeckelCount">13</span></div>
-              <div class="deckel-label">DECKEL</div>
-            </div>
-            <div class="table-banner" id="tableBanner">Bereit zum Anwurf</div>
+      <div class="logo-table" id="logoTable">
+        <img src="assets/rik-logo-tisch.png" alt="RiK Tischlogo" class="table-bg-logo" onerror="this.style.display='none'" />
+        <div class="table-center">
+          <div class="deckel-stack" id="deckelStack">
+            <div class="deckel-tower" id="deckelTower"></div>
+            <div class="deckel-count"><span id="centerDeckelCount">13</span></div>
+            <div class="deckel-label">DECKEL</div>
           </div>
-          <div class="seats-layer" id="seatsLayer"></div>
+          <div class="table-banner" id="tableBanner">Bereit zum Anwurf</div>
         </div>
+        <div class="seats-layer" id="seatsLayer"></div>
+        <div class="flying-comment-layer" id="flyingCommentLayer"></div>
       </div>
     </main>
 
@@ -58,7 +57,18 @@
     </footer>
   </div>
 
+  <!-- Intro-Animation: Ruhe im Karrtong Schocken -->
+  <div id="introOverlay" class="intro-overlay" aria-hidden="true">
+    <div class="intro-stack">
+      <img src="assets/ruhe.png" alt="Ruhe" class="intro-word intro-ruhe" onerror="this.style.display='none'" />
+      <img src="assets/im.png" alt="im" class="intro-word intro-im" onerror="this.style.display='none'" />
+      <img src="assets/karrtong.png" alt="Karrtong" class="intro-word intro-karrtong" onerror="this.style.display='none'" />
+      <img src="assets/schocken.png" alt="Schocken" class="intro-word intro-schocken" onerror="this.style.display='none'" />
+    </div>
+  </div>
+
   <div id="fxOverlay" class="fx-overlay hidden">
+    <canvas id="fxFireworks" class="fx-fireworks"></canvas>
     <div id="fxText" class="fx-text">SCHOCK AUS!</div>
     <div id="fxSub" class="fx-sub"></div>
   </div>
@@ -66,10 +76,14 @@
   <div id="setupModal" class="modal open">
     <div class="modal-box">
       <div class="setup-header">
-        <img src="assets/badge-names.png" alt="RiK Badge" class="setup-badge" onerror="this.style.display='none'" />
-        <div>
-          <h1 class="comic-title">RiK SCHOCKEN</h1>
-          <p class="subtitle">Ruhe im Kartong – Zufällige Sitzordnung, Spielstile bleiben geheim.</p>
+        <img src="assets/rik-logo-tisch.png" alt="RiK Tischlogo" class="setup-badge" onerror="this.style.display='none'" />
+        <div class="setup-title-cluster" aria-label="Ruhe im Karrtong Schocken">
+          <div class="setup-title-top">
+            <img src="assets/ruhe.png" alt="Ruhe" class="setup-title-piece" onerror="this.style.display='none'" />
+            <img src="assets/im.png" alt="im" class="setup-title-piece small" onerror="this.style.display='none'" />
+            <img src="assets/karrtong.png" alt="Karrtong" class="setup-title-piece" onerror="this.style.display='none'" />
+          </div>
+          <img src="assets/schocken.png" alt="Schocken" class="setup-title-piece schocken" onerror="this.style.display='none'" />
         </div>
       </div>
       <div class="setup-list" id="setupList"></div>

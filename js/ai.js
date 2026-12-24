@@ -1,136 +1,179 @@
-import { evaluateHand } from "./engine.js";
-import { TILL_QUOTES } from "./config.js";
+import { compareHands } from "./engine.js";
 
-export function canJoinAtMoment(player, state) {
-  if (player.hasJoinedThisGame) return false;
-  const isFinaleStart = state.half === 3 && state.isFirstCycleOfHalf;
-  const justDistributedAll = state.justEmptiedPool;
-  if (!isFinaleStart && !justDistributedAll) return false;
-
-  if (player.style === "eugen" && Math.random() < 0.25) return true;
-  if (player.style === "martin" && state.players.some((x) => x.name === "Till") && Math.random() < 0.15) return true;
-  return false;
-}
+const TILL_QUOTES = [
+  "Martin, hast du überhaupt schon Deckel?",
+  "Wurf limitieren? Klassischer Martin-Move.",
+  "Eugen, geh bloß nicht wieder aus Versehen mit!",
+  "Chris, deck schneller auf, wir schlafen ein!",
+  "6-6 im ersten drehen? Mutig oder dumm."
+];
 
 export function pickTillQuote() {
   return TILL_QUOTES[Math.floor(Math.random() * TILL_QUOTES.length)];
 }
 
-export function canTurnSixesNow(player, state) {
-  const limit = state.firstPlayerSetMax ? state.maxRollsAllowed : 3;
-  // Im 3. Wurf verboten; nach dem Drehen muss mindestens 1 Wurf übrig bleiben
-  if (player.rollsUsed < 1 || player.rollsUsed >= 3) return false;
-  if (player.rollsUsed >= limit) return false;
-  if (player.turnedSixes) return false;
-  return player.dice.filter((d) => d === 6).length >= 2;
+export function canJoinAtMoment(player, state) {
+  if (!player || player.isHuman || state.phase !== "playing" || state.half === 3) return false;
+  if (state.centerDeckel > 0) return false;
+  if (player.deckel > 0) return false;
+  if (player.hasJoinedThisGame) return false;
+
+  const activeWithDeckel = state.players.filter((p) => p.deckel > 0);
+  if (activeWithDeckel.length < 2) return false;
+
+  return Math.random() < 0.05;
 }
 
-function countTableSignals(state, self) {
-  let wundertueten = 0;
-  let singleRikPlayers = 0;
-  state.players.forEach((p) => {
-    if (p === self) return;
-    if (p.stayedFull && p.dice.length === 0) wundertueten++;
-    const ones = p.dice.filter((d) => d === 1).length;
-    if (ones === 1) singleRikPlayers++;
-  });
-  return { wundertueten, singleRikPlayers };
+function getKnownTableStats(state, self) {
+  const finished = state.players.filter((p) => p !== self && p.finished && p.rollsUsed > 0 && p.hand);
+  if (!finished.length) {
+    return { best: null, worst: null, count: 0, hasSchockAus: false };
+  }
+  const sorted = [...finished].sort(compareHands);
+  return {
+    best: sorted[sorted.length - 1],
+    worst: sorted[0],
+    count: finished.length,
+    hasSchockAus: finished.some((p) => p.hand?.isSchockAus && !p.overRolled)
+  };
+}
+
+function countSixes(dice = []) {
+  return dice.filter((d) => d === 6).length;
+}
+
+function countOnes(dice = []) {
+  return dice.filter((d) => d === 1).length;
+}
+
+function hasHeldDice(player) {
+  return Array.isArray(player.held) && player.held.some(Boolean);
+}
+
+function isDoof(hand) {
+  return Boolean(hand?.label && /DOOF/i.test(hand.label));
+}
+
+function shouldTurnSixes(player, state, limit) {
+  if (player.turnedSixes) return false;
+  if (player.rollsUsed < 1 || player.rollsUsed > 2 || player.rollsUsed >= limit) return false;
+  if (countSixes(player.dice) < 2) return false;
+
+  const hand = player.hand || {};
+  if (hand.isSchockAus || hand.isJenny || hand.isStreet) return false;
+
+  const table = getKnownTableStats(state, player);
+  if (table.worst && compareHands(player, table.worst) > 0 && (hand.rank ?? 0) >= 4300) {
+    return false;
+  }
+  return true;
+}
+
+function updateHoldForNextRoll(player) {
+  if (!Array.isArray(player.dice) || player.dice.length !== 3) return;
+  const nextHeld = Array.isArray(player.held) ? [...player.held] : [false, false, false];
+  const ones = countOnes(player.dice);
+  const hand = player.hand || {};
+
+  // Schock Doof (1-1-2): beide 1-en stehen lassen, mit dem 3. Würfel weiter
+  if (isDoof(hand) && ones === 2) {
+    player.dice.forEach((v, i) => {
+      if (v === 1) nextHeld[i] = true;
+    });
+    player.held = nextHeld;
+    player.hadHeldOne = true;
+    return;
+  }
+
+  // Einzelne oder doppelte 1-en rauslegen, wenn kein starkes Blatt vorliegt
+  if (!hand.isSchockAus && !hand.isJenny && !hand.isStreet && ones >= 1 && ones <= 2) {
+    player.dice.forEach((v, i) => {
+      if (v === 1) nextHeld[i] = true;
+    });
+    player.hadHeldOne = true;
+  }
+
+  player.held = nextHeld;
 }
 
 export function decideAiAction(player, state, actions) {
+  const idx = state.players.indexOf(player);
+  const turnPos = state.turnOrder.indexOf(idx);
+  const totalTurns = state.turnOrder.length || state.players.length;
+  const isFirstInRound = turnPos === 0;
+  const remainingPlayers = Math.max(0, totalTurns - turnPos - 1);
   const limit = state.firstPlayerSetMax ? state.maxRollsAllowed : 3;
 
-  if (player.rollsUsed === 0) {
+  if (player.mustRollAfterTurn) {
+    updateHoldForNextRoll(player);
+    actions.roll(player);
+    return { done: player.rollsUsed >= limit };
+  }
+
+  if (player.rollsUsed >= limit) {
+    actions.stay(player, false);
+    return { done: true };
+  }
+
+  const hand = player.hand || {};
+  const table = getKnownTableStats(state, player);
+
+  // 1. Optional 6-6 / 666 drehen (nur nach Wurf 1 oder 2)
+  if (shouldTurnSixes(player, state, limit)) {
+    actions.turnSixes(player);
+    return { done: false };
+  }
+
+  // 2. Schock Aus sofort halten
+  if (hand.isSchockAus && !player.overRolled) {
+    actions.stay(player, true);
+    return { done: true };
+  }
+
+  // 3. Schock Doof -> 1-1 halten und weiterwürfeln
+  if (isDoof(hand) && player.rollsUsed < limit) {
+    updateHoldForNextRoll(player);
     actions.roll(player);
     return { done: false };
   }
 
-  const h = evaluateHand(player.dice);
-  const isFirst = !state.firstPlayerSetMax;
-  const ones = player.dice.filter((x) => x === 1).length;
-  const manyCoastersInCenter = state.centerDeckel >= 7;
-  const { wundertueten, singleRikPlayers } = countTableSignals(state, player);
-
-  // Martin wird von Till abgelenkt: Fehler b (zu oft würfeln)
-  if (
-    player.style === "martin" &&
-    state.firstPlayerSetMax &&
-    player.rollsUsed === state.maxRollsAllowed &&
-    state.players.some((x) => x.name === "Till") &&
-    Math.random() < 0.2
-  ) {
-    actions.roll(player);
-    return { done: true };
+  // 4. Wer Deckel hat und einen Schock hält, spielt bei knapper Mitte eher auf Schock Aus
+  if (hand.isSchock && player.deckel > 0 && state.centerDeckel <= 2 && player.rollsUsed < limit) {
+    const safeHighShock = hand.deckel >= 6 && player.deckel <= 2 && remainingPlayers <= 1;
+    if (!safeHighShock) {
+      updateHoldForNextRoll(player);
+      actions.roll(player);
+      return { done: false };
+    }
   }
 
-  if (h.isSchockAus) {
-    actions.stay(player);
-    return { done: true };
-  }
+  // 5. Stehenlassen-Prüfung (Ziel: nicht den niedrigsten Wurf haben)
+  const canStay = player.rollsUsed >= 1 && !hasHeldDice(player);
+  if (canStay) {
+    const beatsWorst = table.worst ? compareHands(player, table.worst) > 0 : false;
+    const isStrong = Boolean(hand.isSchockAus || hand.isJenny || hand.isStreet || (hand.isSchock && hand.deckel >= 5));
 
-  // 662 im 1. oder 2. Wurf: optional stehen lassen, wenn viele Wundertüten oder 1er-Riks im Spiel sind
-  const sortedDice = [...player.dice].sort((a, b) => a - b);
-  const is662 = sortedDice[0] === 2 && sortedDice[1] === 6 && sortedDice[2] === 6;
-  if (is662 && (player.rollsUsed === 1 || player.rollsUsed === 2) && player.rollsUsed < limit) {
-    const bluffChance = 0.14 + Math.min(0.35, wundertueten * 0.08 + singleRikPlayers * 0.06);
-    if (Math.random() < bluffChance) {
-      actions.stay(player);
+    // Als Starter im 1. Wurf nicht vorschnell das Limit drücken
+    if (isFirstInRound && player.rollsUsed === 1 && !hand.isSchockAus && !hand.isJenny) {
+      updateHoldForNextRoll(player);
+      actions.roll(player);
+      return { done: false };
+    }
+
+    // Im 2. Wurf bei Hausnummern mit offenem 3. Wurf eher weiterziehen
+    if (player.rollsUsed === 2 && limit === 3 && !isStrong && !beatsWorst) {
+      updateHoldForNextRoll(player);
+      actions.roll(player);
+      return { done: false };
+    }
+
+    if (isStrong || (beatsWorst && remainingPlayers <= 2 && (hand.rank ?? 0) >= 4200)) {
+      actions.stay(player, true);
       return { done: true };
     }
   }
 
-  // Optionales Drehen von Sechsen (nur wenn noch >= 1 Wurf übrig und nicht 662-Bluff)
-  if (canTurnSixesNow(player, state)) {
-    const wantsTurn =
-      player.style === "eugen"
-        ? Math.random() < 0.55
-        : (player.rollsUsed === 1 ? Math.random() < 0.2 : Math.random() < 0.32);
-    if (wantsTurn && !(is662 && Math.random() < 0.5)) {
-      actions.turnSixes(player);
-      actions.roll(player);
-      return { done: player.finished };
-    }
-  }
-
-  // Schock 2, 3, 4 werden beim Verteilen quasi nie stehen gelassen
-  if (h.isSchock && h.schockVal <= 4 && player.rollsUsed < limit) {
-    if (Math.random() < 0.96) {
-      player.held = player.dice.map((d) => d === 1);
-      actions.roll(player);
-      return { done: false };
-    }
-  }
-
-  // In großer Runde: Schock 5/6 im 1. kaum, im 2. selten stehen lassen
-  if (h.isSchock && (h.schockVal === 5 || h.schockVal === 6) && manyCoastersInCenter && player.rollsUsed < limit) {
-    const keepChance = player.rollsUsed === 1 ? 0.04 : (player.style === "maxi" ? 0.25 : 0.12);
-    if (Math.random() > keepChance) {
-      player.held = player.dice.map((d) => d === 1);
-      actions.roll(player);
-      return { done: false };
-    }
-  }
-
-  if ((player.style === "chris" || player.style === "tim") && isFirst && player.rollsUsed === 1 && ones === 0 && h.rank >= 1500) {
-    actions.stay(player);
-    return { done: true };
-  }
-
-  const fives = player.dice.filter((d) => d === 5).length;
-  if (player.style === "volker" && fives >= 2 && Math.random() < 0.5) {
-    player.comment = "Two Five Never Loose!";
-    actions.stay(player);
-    return { done: true };
-  }
-
-  // Fokus: nicht den niedrigsten Wurf haben (ab Straße/guter Hausnummer im letzten Wurf eher halten)
-  const safeEnoughToHold = h.rank >= 2000 || (h.rank >= 1540 && player.rollsUsed === limit - 1 && Math.random() < 0.55);
-  if (player.rollsUsed < limit && !safeEnoughToHold) {
-    player.held = player.dice.map((d) => d === 1);
-    actions.roll(player);
-    return { done: false };
-  }
-
-  actions.stay(player);
-  return { done: true };
+  updateHoldForNextRoll(player);
+  actions.roll(player);
+  return { done: false };
 }
