@@ -13,6 +13,8 @@ const SHAKE_MS = 1200;
 const AI_THINK_MS = 1350;
 const AI_STEP_MS = 1500;
 
+const TILL_NEBENKOSTEN_QUOTES = [];
+
 const state = {
   players: [], centerDeckel: 13, half: 1, halfLosers: [], finalists: [],
   half1LoserIdx: null, isFirstCycleOfHalf: true, justEmptiedPool: false,
@@ -233,10 +235,18 @@ function syncUi() {
   updateDockButtons(p, state.eligibleSet.has(idx), state);
 }
 
+function pickTillNebenkostenQuote() {
+  if (TILL_NEBENKOSTEN_QUOTES.length > 0) {
+    return TILL_NEBENKOSTEN_QUOTES[Math.floor(Math.random() * TILL_NEBENKOSTEN_QUOTES.length)];
+  }
+  return pickTillQuote();
+}
+
 function triggerTillCommentIfPresent() {
   const till = state.players.find((x) => x.name === "Till");
   if (till && Math.random() < 0.55) {
-    setComment(till, pickTillQuote());
+    const quote = pickTillNebenkostenQuote();
+    if (quote) setComment(till, quote);
   }
 }
 
@@ -276,7 +286,6 @@ function advanceTurn() {
       p.rollsUsed = 1;
       p.hand = evaluateHand(p.dice);
       recordThrowLog(p, "freiwillig eingestiegen");
-      setComment(p, p.style === "eugen" ? "Ich geh mit!" : "Huch, ich würfel mit!");
       addLog(`${p.name} steigt freiwillig ein.`);
       liftCupForPlayer(p, 2200);
       runAi(p);
@@ -342,8 +351,7 @@ function turnSixes(p) {
   const sixes = p.dice.map((v, i) => (v === 6 ? i : -1)).filter((i) => i >= 0);
   if (sixes.length >= 2) {
     p.dice[sixes[0]] = 1; p.held[sixes[0]] = true;
-    if (sixes.length === 3) { p.dice[sixes[1]] = 1; p.held[sixes[1]] = true; setComment(p, "3×6 → 2×RiK!"); }
-    else setComment(p, "2×6 → RiK!");
+    if (sixes.length === 3) { p.dice[sixes[1]] = 1; p.held[sixes[1]] = true; }
     p.hadHeldOne = true;
     p.turnedSixes = true; p.mustRollAfterTurn = true; p.flippingSix = true; p.cupLifted = true;
     p.hand = evaluateHand(p.dice, { held: p.held, hadHeldOne: true, prevHand: p.hand });

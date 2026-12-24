@@ -1,15 +1,7 @@
 import { compareHands } from "./engine.js";
 
-const TILL_QUOTES = [
-  "Martin, hast du überhaupt schon Deckel?",
-  "Wurf limitieren? Klassischer Martin-Move.",
-  "Eugen, geh bloß nicht wieder aus Versehen mit!",
-  "Chris, deck schneller auf, wir schlafen ein!",
-  "6-6 im ersten drehen? Mutig oder dumm."
-];
-
 export function pickTillQuote() {
-  return TILL_QUOTES[Math.floor(Math.random() * TILL_QUOTES.length)];
+  return "";
 }
 
 export function canJoinAtMoment(player, state) {
