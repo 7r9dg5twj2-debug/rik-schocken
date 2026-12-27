@@ -750,3 +750,111 @@ html, body {
   border-color: #000000;
 }
 
+@media (max-width: 640px) and (orientation: portrait) {
+  :root {
+    --table-size: min(74vw, 50vh, 520px);
+    --coaster-size: clamp(40px, 8.2vw, 58px);
+    --die-size: clamp(20px, 4.4vw, 28px);
+  }
+
+  .topbar {
+    padding: 4px 8px;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+
+  .brand-title {
+    display: none;
+  }
+
+  .status-pills {
+    gap: 4px;
+  }
+
+  .pill {
+    padding: 2px 7px;
+    font-size: 0.7rem;
+  }
+
+  .top-actions .btn.small {
+    padding: 4px 7px;
+    font-size: 0.7rem;
+    white-space: nowrap;
+  }
+
+  .seat-card {
+    padding: 1px 5px;
+    border-radius: 6px;
+    transform:
+      translate(-50%, -50%)
+      translateY(calc(var(--coaster-size) * -1.12))
+      rotate(calc(-1 * var(--seat-angle, 0deg)));
+  }
+
+  .seat-name-wrap {
+    font-size: 0.68rem;
+    gap: 3px;
+  }
+
+  .seat-name-img {
+    height: 12px;
+  }
+
+  .seat-meta {
+    font-size: 0.58rem;
+  }
+
+  .seat-shock-fx {
+    padding: 3px 6px;
+    font-size: 0.62rem;
+    max-width: calc(var(--coaster-size) * 1.9);
+  }
+
+  .control-dock {
+    padding: 5px 8px;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+
+  .dock-info {
+    gap: 6px;
+    flex: 1 1 100%;
+  }
+
+  .active-hint {
+    font-size: 0.72rem;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .dock-buttons {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .dock-buttons .btn {
+    flex: 1 1 auto;
+    padding: 6px 8px;
+    font-size: 0.74rem;
+  }
+}
+
+@media (max-width: 900px) and (orientation: landscape) {
+  :root {
+    --table-size: min(64vh, 62vw);
+    --coaster-size: clamp(38px, 7.6vmin, 56px);
+    --die-size: clamp(20px, 3.8vmin, 28px);
+  }
+
+  .seat-card {
+    transform:
+      translate(-50%, -50%)
+      translateY(calc(var(--coaster-size) * -1.08))
+      rotate(calc(-1 * var(--seat-angle, 0deg)));
+  }
+
+  .control-dock {
+    padding: 4px 8px;
+  }
+}
