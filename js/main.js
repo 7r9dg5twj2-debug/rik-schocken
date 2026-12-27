@@ -1,4 +1,4 @@
-import { ROSTER, STORAGE_KEY, PENALTY_EURO, KB_THRESHOLD } from "./config.js";
+import { ROSTER, TILL_QUOTES, STORAGE_KEY, PENALTY_EURO, KB_THRESHOLD } from "./config.js";
 import { randDie, evaluateHand, compareHands, capDeckel } from "./engine.js";
 import { canJoinAtMoment, pickTillQuote, decideAiAction } from "./ai.js";
 import {
@@ -8,12 +8,12 @@ import {
 
 const $ = (id) => document.getElementById(id);
 const COMMENT_MS = 5000;
-const LOCAL_SHOCK_MS = 3000;
-const SHAKE_MS = 1200;
-const AI_THINK_MS = 1350;
-const AI_STEP_MS = 1500;
-
-const TILL_NEBENKOSTEN_QUOTES = [];
+const LOCAL_SHOCK_MS = 1500;
+const SHAKE_MS = 1000;
+const RETRACT_DELAY_MS = 2000;
+const AI_THINK_MS = 1250;
+const AI_STEP_MS = 1400;
+const AFTER_ROLL2_VIEW_MS = 1500;
 
 const state = {
   players: [], centerDeckel: 13, half: 1, halfLosers: [], finalists: [],
@@ -23,6 +23,10 @@ const state = {
   bestSeatIdx: null, worstSeatIdx: null, cycleCount: 0,
   phase: "setup", stats: {}, log: [], throwLog: [], throwLogSeq: 0
 };
+
+function delay(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
 function addLog(entry) {
   const phaseLabel = state.half === 3 ? "FINALE" : `H${state.half}`;
@@ -97,7 +101,6 @@ function clearPlayerTimers() {
   state.players.forEach((p) => {
     if (p._commentTimer) clearTimeout(p._commentTimer);
     if (p._shockTimer) clearTimeout(p._shockTimer);
-    if (p._liftTimer) clearTimeout(p._liftTimer);
     if (p._aiWatchdog) clearTimeout(p._aiWatchdog);
   });
 }
@@ -151,10 +154,10 @@ function startGameFromSetup() {
     const type = document.querySelector(`.setup-type[data-idx="${idx}"]`).value;
     chosen.push({
       ...ROSTER[idx], isHuman: type === "human", deckel: 0, dice: [], held: [false, false, false],
-      hadHeldOne: false, rollsUsed: 0, finished: false, stayedFull: false, joinedVoluntarily: false,
-      hasJoinedThisGame: false, overRolled: false, turnedSixes: false, mustRollAfterTurn: false,
-      flippingSix: false, shaking: false, hand: null, finishOrder: 0, revealed: false, cupLifted: false,
-      comment: "", shockFxText: ""
+      hadHeldOne: false, heldAtEdge: false, rollsUsed: 0, finished: false, stayedFull: false,
+      joinedVoluntarily: false, hasJoinedThisGame: false, overRolled: false, turnedSixes: false,
+      mustRollAfterTurn: false, cupShifted90: false, shaking: false, hand: null, finishOrder: 0,
+      revealed: false, cupLifted: false, comment: "", shockFxText: "", _busy: false
     });
   });
   if (chosen.length < 2) return alert("Bitte mindestens 2 Spieler auswählen.");
@@ -174,7 +177,7 @@ function getEligibleIndices() {
   return state.centerDeckel > 0 ? pool : pool.filter((i) => state.players[i].deckel > 0);
 }
 
-function startNewThrowCycle(resetBanner = false) {
+async function startNewThrowCycle(resetBanner = false) {
   clearPlayerTimers();
   state.cycleCount++;
   state.phase = "playing"; state.firstPlayerSetMax = false; state.maxRollsAllowed = 3; state.finishCounter = 0;
@@ -188,6 +191,7 @@ function startNewThrowCycle(resetBanner = false) {
       dice,
       held: [false, false, false],
       hadHeldOne: false,
+      heldAtEdge: false,
       rollsUsed: mustPlay ? 1 : 0,
       finished: !mustPlay,
       stayedFull: false,
@@ -195,14 +199,15 @@ function startNewThrowCycle(resetBanner = false) {
       overRolled: false,
       turnedSixes: false,
       mustRollAfterTurn: false,
-      flippingSix: false,
+      cupShifted90: false,
       shaking: mustPlay,
       hand: mustPlay ? evaluateHand(dice) : null,
       finishOrder: 0,
       revealed: false,
       cupLifted: false,
       comment: "",
-      shockFxText: ""
+      shockFxText: "",
+      _busy: false
     });
   });
 
@@ -214,11 +219,11 @@ function startNewThrowCycle(resetBanner = false) {
   state.turnCursor = 0;
   if (resetBanner) setBanner("");
   syncUi();
-  setTimeout(() => {
-    state.players.forEach((p) => { p.shaking = false; });
-    syncUi();
-    advanceTurn();
-  }, SHAKE_MS);
+
+  await delay(SHAKE_MS);
+  state.players.forEach((p) => { p.shaking = false; });
+  syncUi();
+  advanceTurn();
 }
 
 function syncUi() {
@@ -232,15 +237,16 @@ function syncUi() {
       syncUi();
     }
   });
-  updateDockButtons(p, state.eligibleSet.has(idx), state);
+  updateDockButtons(p, state.eligibleSet.has(idx) && !p?._busy, state);
 }
 
 function pickTillNebenkostenQuote() {
-  if (TILL_NEBENKOSTEN_QUOTES.length > 0) {
-    return TILL_NEBENKOSTEN_QUOTES[Math.floor(Math.random() * TILL_NEBENKOSTEN_QUOTES.length)];
+  if (Array.isArray(TILL_QUOTES) && TILL_QUOTES.length > 0) {
+    return TILL_QUOTES[Math.floor(Math.random() * TILL_QUOTES.length)];
   }
   return pickTillQuote();
 }
+
 
 function triggerTillCommentIfPresent() {
   const till = state.players.find((x) => x.name === "Till");
@@ -250,19 +256,7 @@ function triggerTillCommentIfPresent() {
   }
 }
 
-function liftCupForPlayer(p, ms = 2200) {
-  p.cupLifted = true;
-  syncUi();
-  if (p._liftTimer) clearTimeout(p._liftTimer);
-  p._liftTimer = setTimeout(() => {
-    if (!p.finished) {
-      p.cupLifted = false;
-      syncUi();
-    }
-  }, ms);
-}
-
-function advanceTurn() {
+async function advanceTurn() {
   if (!state.turnOrder.length || state.turnCursor >= state.turnOrder.length) return startRevealSequence();
   const idx = state.turnOrder[state.turnCursor];
   const p = state.players[idx];
@@ -283,26 +277,30 @@ function advanceTurn() {
       p.dice = [randDie(), randDie(), randDie()];
       p.held = [false, false, false];
       p.hadHeldOne = false;
+      p.heldAtEdge = false;
       p.rollsUsed = 1;
       p.hand = evaluateHand(p.dice);
       recordThrowLog(p, "freiwillig eingestiegen");
       addLog(`${p.name} steigt freiwillig ein.`);
-      liftCupForPlayer(p, 2200);
+      p.cupLifted = true;
+      p.cupShifted90 = true;
+      syncUi();
       runAi(p);
       return;
     }
     p.finished = true; p.revealed = true; state.turnCursor++;
-    setTimeout(advanceTurn, 320);
-    return;
+    await delay(280);
+    return advanceTurn();
   }
 
   if (p.rollsUsed === 1 && p.dice.length === 3) {
     recordThrowLog(p, "Wurf 1 (Start)");
+    p.cupLifted = true;
+    p.cupShifted90 = true;
+    syncUi();
   }
 
   if (p.name === "Martin") triggerTillCommentIfPresent();
-
-  liftCupForPlayer(p, 2200);
 
   if (p.isHuman) {
     if (state.players.filter((x) => x.isHuman).length > 1) openPassModal(p.name);
@@ -312,30 +310,58 @@ function advanceTurn() {
   }
 }
 
-function rollDice(p) {
-  if (p.finished) return;
-  const limit = state.firstPlayerSetMax ? state.maxRollsAllowed : 3;
-  const isFinalRoll = p.rollsUsed + 1 >= limit;
+async function rollDice(p) {
+  if (p.finished || p._busy) return;
+  p._busy = true;
+  p.mustRollAfterTurn = false;
+  syncUi();
 
+
+
+  const limit = state.firstPlayerSetMax ? state.maxRollsAllowed : 3;
   const prevHeld = p.rollsUsed === 0 ? [false, false, false] : [...p.held];
   const prevHand = p.hand;
 
+  // Vor Wurf 2 oder 3: 2 Sekunden warten, dann Würfel in den Becher schieben & gehaltene an Rand
+  if (p.rollsUsed >= 1) {
+   if (p.rollsUsed === 2) await delay(AFTER_ROLL2_VIEW_MS);    
+    p.cupLifted = false;
+    p.cupShifted90 = false;
+    p.heldAtEdge = prevHeld.some(Boolean);
+    syncUi();
+    await delay(RETRACT_DELAY_MS);
+  }
+
+  // 1 Sekunde schütteln
   p.shaking = true;
   p.mustRollAfterTurn = false;
-  p.dice = p.rollsUsed === 0 ? [randDie(), randDie(), randDie()] : p.dice.map((v, i) => (prevHeld[i] ? v : randDie()));
+  syncUi();
+  await delay(SHAKE_MS);
+
+    p.dice = p.rollsUsed === 0
+    ? [randDie(), randDie(), randDie()]
+    : p.dice.map((v, i) => (prevHeld[i] ? v : randDie()));
+
   if (p.rollsUsed === 0) {
     p.held = [false, false, false];
     p.hadHeldOne = false;
+    p.heldAtEdge = false;
   } else if (prevHeld.some((h, i) => h && p.dice[i] === 1)) {
     p.hadHeldOne = true;
   }
 
   p.rollsUsed++;
   p.hand = evaluateHand(p.dice, { held: p.held, hadHeldOne: p.hadHeldOne, prevHand });
-  p.cupLifted = !isFinalRoll;
+  p.shaking = false;
+
+  // Im 3. Wurf erst abstellen und warten, bis alle in der Runde fertig sind
+  const isThirdRoll = p.rollsUsed >= 3;
+  p.cupLifted = !isThirdRoll;
+  p.cupShifted90 = !isThirdRoll;
+
   recordThrowLog(p, `Wurf ${p.rollsUsed}`);
+  p._busy = false;
   syncUi();
-  setTimeout(() => { p.shaking = false; syncUi(); }, SHAKE_MS);
 
   if (state.firstPlayerSetMax && p.rollsUsed > state.maxRollsAllowed) {
     p.overRolled = true; setComment(p, "Zu oft gewürfelt!");
@@ -345,35 +371,60 @@ function rollDice(p) {
 }
 
 function turnSixes(p) {
-  if (p.finished) return;
+  if (p.finished || p._busy || p.turnedSixes) return;
   const limit = state.firstPlayerSetMax ? state.maxRollsAllowed : 3;
-  if (p.rollsUsed < 1 || p.rollsUsed >= 3 || p.rollsUsed >= limit || p.turnedSixes) return;
-  const sixes = p.dice.map((v, i) => (v === 6 ? i : -1)).filter((i) => i >= 0);
+  if (p.rollsUsed < 1 || p.rollsUsed >= 3 || p.rollsUsed >= limit) return;
+
+  const sixes = p.dice
+    .map((v, i) => (v === 6 && !p.held?.[i] ? i : -1))
+    .filter((i) => i >= 0);
+
   if (sixes.length >= 2) {
-    p.dice[sixes[0]] = 1; p.held[sixes[0]] = true;
-    if (sixes.length === 3) { p.dice[sixes[1]] = 1; p.held[sixes[1]] = true; }
+    p.dice[sixes[0]] = 1;
+    p.held[sixes[0]] = true;
+
+    if (sixes.length >= 3) {
+      p.dice[sixes[1]] = 1;
+      p.held[sixes[1]] = true;
+    }
+
     p.hadHeldOne = true;
-    p.turnedSixes = true; p.mustRollAfterTurn = true; p.flippingSix = true; p.cupLifted = true;
+    p.heldAtEdge = true;
+    p.turnedSixes = true;
+    p.mustRollAfterTurn = true;
+    p.cupLifted = true;
+    p.cupShifted90 = true;
     p.hand = evaluateHand(p.dice, { held: p.held, hadHeldOne: true, prevHand: p.hand });
-    recordThrowLog(p, "6en → RiK");
-    triggerLocalShockFx(p, "6 → RiK!");
+    recordThrowLog(p, sixes.length >= 3 ? "Dreimal 6 ist zweimal RiK" : "6 und 6 ist einmal RiK");
+    triggerLocalShockFx(p,sixes.length >= 3 ? "Dreimal 6\nist zweimal RiK" : "6 und 6\nist einmal RiK"
+    );
+
+
     syncUi();
-    setTimeout(() => { p.flippingSix = false; syncUi(); }, 1550);
   }
 }
 
-function finishTurn(p, stayedFull = false) {
+
+
+
+async function finishTurn(p, stayedFull = false) {
   if (p.finished || p.rollsUsed === 0 || p.mustRollAfterTurn) return;
   if (p._aiWatchdog) { clearTimeout(p._aiWatchdog); p._aiWatchdog = null; }
 
   const limit = state.firstPlayerSetMax ? state.maxRollsAllowed : 3;
   const couldStillRoll = p.rollsUsed < limit && (p.rollsUsed === 1 || p.rollsUsed === 2);
 
-  p.stayedFull = stayedFull;
+    p.stayedFull = stayedFull;
   p.hand = evaluateHand(p.dice, { held: p.held, hadHeldOne: p.hadHeldOne, prevHand: p.hand });
   p.finished = true;
-  p.cupLifted = stayedFull;
+  p.cupLifted = stayedFull && p.rollsUsed < 3;
+  p.cupShifted90 = stayedFull && p.rollsUsed < 3;
+  if (stayedFull && p.rollsUsed < 3) {
+    p.heldAtEdge = false;
+    p.revealed = true;
+  }
   p.finishOrder = ++state.finishCounter;
+
 
   const actionLabel = p.overRolled ? "zu oft" : (stayedFull ? "stehen gelassen" : "fertig");
   recordThrowLog(p, actionLabel);
@@ -404,97 +455,130 @@ function finishTurn(p, stayedFull = false) {
     const others = state.players.map((x, idx) => ({ x, idx })).filter(({ x }) => x !== p);
     if (others.length > 0) {
       const speaker = others[Math.floor(Math.random() * others.length)];
-      const msg = `Ey ${p.name}, kleine Straße, großer SCHOCK!!!`;
-      flyComment(speaker.idx, targetIdx, state.players.length, msg, COMMENT_MS);
+      flyComment(speaker.idx, targetIdx, state.players.length, `Ey ${p.name}, kleine Straße, großer SCHOCK!!!`, COMMENT_MS);
     }
   }
 
   state.turnCursor++;
   syncUi();
-  setTimeout(advanceTurn, 850);
+  await delay(p.rollsUsed === 2 ? AFTER_ROLL2_VIEW_MS : 650);
+  advanceTurn();
 }
 
 function runAi(p) {
   const actions = { roll: rollDice, turnSixes, stay: (pl) => finishTurn(pl, true) };
-  if (p._aiWatchdog) clearTimeout(p._aiWatchdog);
-  p._aiWatchdog = setTimeout(() => {
-    if (!p.finished && state.phase === "playing") {
-      p.mustRollAfterTurn = false;
-      addLog(`Watchdog: ${p.name} Zug automatisch beendet.`);
-      finishTurn(p, true);
-    }
-  }, AI_THINK_MS * 6);
+
+  const armWatchdog = () => {
+    if (p._aiWatchdog) clearTimeout(p._aiWatchdog);
+    p._aiWatchdog = setTimeout(() => {
+      if (!p.finished && state.phase === "playing") {
+        p._busy = false;
+        p.mustRollAfterTurn = false;
+        addLog(`Watchdog: ${p.name} Zug automatisch beendet.`);
+        finishTurn(p, true);
+      }
+    }, 35000);
+  };
+
+  armWatchdog();
 
   const tick = () => {
     if (p.finished || state.phase !== "playing") return;
+    armWatchdog();
+    if (p._busy) return setTimeout(tick, 300);
     const res = decideAiAction(p, state, actions);
     if (!res.done) setTimeout(tick, AI_STEP_MS);
   };
+
   setTimeout(tick, AI_THINK_MS);
 }
 
-function startRevealSequence() {
+function formatShockBannerText(label = "") {
+  const clean = String(label).replace(/!/g, "").trim();
+  const numMap = {
+    "2": "ZWEI",
+    "3": "DREI",
+    "4": "VIER",
+    "5": "FÜNF",
+    "6": "SECHS",
+    "DOOF": "DOOF"
+  };
+  const match = clean.match(/^SCHOCK\s+(.+)$/i);
+  if (!match) return clean;
+  const token = match[1].trim().toUpperCase();
+  return `SCHOCK\n${numMap[token] || token}`;
+}
+
+async function startRevealSequence() {
   state.phase = "revealing";
   const list = state.turnOrder
     .map((i) => state.players[i])
     .filter((p) => p && p.rollsUsed > 0 && (state.half !== 3 || state.finalists.includes(state.players.indexOf(p))));
-  let i = 0;
-  const next = () => {
-    if (i >= list.length) return setTimeout(resolveRound, 1100);
-    const p = list[i];
-    const delay = i === 0 ? 350 : Math.max(p.revealDelay, 1600);
-    setTimeout(() => {
-      p.revealed = true;
-      p.cupLifted = false;
-      if (p.hand?.isSchockAus && !p.overRolled) {
-        showFx("SCHOCK AUS!", `${p.name} räumt ab!`, "aus");
-      } else if (p.hand?.isSchock && !p.overRolled) {
-        triggerLocalShockFx(p, p.hand.label);
-      }
-      syncUi(); i++; next();
-    }, delay);
-  };
-  next();
+
+  for (const p of list) {
+    p.cupLifted = true;
+    p.cupShifted90 = true;
+    p.heldAtEdge = false;
+    p.revealed = true;
+    if (p.hand?.isSchockAus && !p.overRolled) {
+      showFx("SCHOCK AUS!", `${p.name} räumt ab!`, "aus");
+    } else if (p.hand?.isSchock && !p.overRolled) {
+      triggerLocalShockFx(p, formatShockBannerText(p.hand.label));
+    }
+    syncUi();
+    await delay(900);
+  }
+  await delay(700);
+  resolveRound();
 }
 
-function findSameHandLaterPlayer(active) {
-  let pair = null;
-  for (let i = 0; i < active.length; i++) {
-    for (let j = i + 1; j < active.length; j++) {
-      const a = active[i];
-      const b = active[j];
-      if (!a.overRolled && !b.overRolled && compareHands(a, b) === 0) {
-        const later = (a.finishOrder || 0) >= (b.finishOrder || 0) ? a : b;
-        const earlier = later === a ? b : a;
-        if (!pair || (later.finishOrder || 0) > (pair.later.finishOrder || 0)) {
-          pair = { earlier, later };
-        }
-      }
-    }
-  }
-  return pair;
+
+function findSameHandLaterPlayer(active, lowest) {
+  if (!lowest || lowest.overRolled) return null;
+
+  const tiedLowest = active
+    .filter((p) => !p.overRolled && compareHands(p, lowest) === 0)
+    .sort((a, b) => (a.finishOrder || 0) - (b.finishOrder || 0));
+
+  if (tiedLowest.length < 2) return null;
+
+  return {
+    earlier: tiedLowest[0],
+    previous: tiedLowest[tiedLowest.length - 2],
+    later: tiedLowest[tiedLowest.length - 1],
+    count: tiedLowest.length
+  };
 }
+
 
 function resolveRound() {
   const active = state.players.filter((p, idx) => p.rollsUsed > 0 && (state.half !== 3 || state.finalists.includes(idx)));
   if (active.length < 2) return startNewThrowCycle(false);
-  const sorted = [...active].sort(compareHands);
+  const sorted = [...active].sort((a, b) => {
+    const diff = compareHands(a, b);
+    if (diff !== 0) return diff;
+    return (b.finishOrder || 0) - (a.finishOrder || 0);
+  });
   const lowest = sorted[0], highest = sorted[sorted.length - 1];
+
 
   const bestIdx = state.players.indexOf(highest);
   const worstIdx = state.players.indexOf(lowest);
   state.bestSeatIdx = bestIdx;
   state.worstSeatIdx = worstIdx;
 
-  const samePair = findSameHandLaterPlayer(active);
+  const samePair = findSameHandLaterPlayer(active, lowest);
   if (samePair) {
-    const fromIdx = state.players.indexOf(samePair.earlier);
+    const fromIdx = state.players.indexOf(samePair.previous);
     const toIdx = state.players.indexOf(samePair.later);
     flyComment(fromIdx, toIdx, state.players.length, "Mit ist Shit 💩", COMMENT_MS);
-    showFx("MIT IST SHIT 💩", `${samePair.later.name} (gleicher Wurf wie ${samePair.earlier.name})`, "normal");
-    addLog(`Mit ist Shit: ${samePair.later.name} (nach ${samePair.earlier.name}).`);
+    addLog(
+      `Mit ist Shit: ${samePair.later.name} (gleichauf mit ${samePair.earlier.name}, ${samePair.count}× tiefster Wurf).`
+    );
   }
 
+
+ 
   state.justEmptiedPool = false;
 
   if (highest.hand.isSchockAus && !highest.overRolled) {

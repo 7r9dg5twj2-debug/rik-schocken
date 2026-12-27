@@ -46,10 +46,19 @@ function isDoof(hand) {
   return Boolean(hand?.label && /DOOF/i.test(hand.label));
 }
 
+function isSmallStreetHand(dice = [], hand = {}) {
+  if (hand.isSmallStreet) return true;
+  if (hand.label && /kleine\s*straß/i.test(hand.label)) return true;
+  const sorted = [...dice].sort((a, b) => a - b);
+  return sorted.length === 3 && sorted[0] === 1 && sorted[1] === 2 && sorted[2] === 3;
+}
+
 function shouldTurnSixes(player, state, limit) {
-  if (player.turnedSixes) return false;
-  if (player.rollsUsed < 1 || player.rollsUsed > 2 || player.rollsUsed >= limit) return false;
-  if (countSixes(player.dice) < 2) return false;
+  if (!player || player.finished || player.turnedSixes) return false;
+  if (player.rollsUsed < 1 || player.rollsUsed >= 3 || player.rollsUsed >= limit) return false;
+
+  const freeSixes = (player.dice || []).filter((d, i) => d === 6 && !player.held?.[i]).length;
+  if (freeSixes < 2) return false;
 
   const hand = player.hand || {};
   if (hand.isSchockAus || hand.isJenny || hand.isStreet) return false;
@@ -61,13 +70,25 @@ function shouldTurnSixes(player, state, limit) {
   return true;
 }
 
+
+
 function updateHoldForNextRoll(player) {
   if (!Array.isArray(player.dice) || player.dice.length !== 3) return;
   const nextHeld = Array.isArray(player.held) ? [...player.held] : [false, false, false];
   const ones = countOnes(player.dice);
   const hand = player.hand || {};
 
-  // Schock Doof (1-1-2): beide 1-en stehen lassen, mit dem 3. Würfel weiter
+  // Kleine Straße (1-2-3): Einsen draußen lassen, nur die anderen Würfel neu werfen
+  if (isSmallStreetHand(player.dice, hand) && ones >= 1) {
+    player.dice.forEach((v, i) => {
+      if (v === 1) nextHeld[i] = true;
+    });
+    player.held = nextHeld;
+    player.hadHeldOne = true;
+    return;
+  }
+
+  // Schock Doof (1-1-2): beide Einsen halten, mit dem dritten Würfel weiter
   if (isDoof(hand) && ones === 2) {
     player.dice.forEach((v, i) => {
       if (v === 1) nextHeld[i] = true;
@@ -77,7 +98,7 @@ function updateHoldForNextRoll(player) {
     return;
   }
 
-  // Einzelne oder doppelte 1-en rauslegen, wenn kein starkes Blatt vorliegt
+  // Einzelne oder doppelte Einsen rauslegen, wenn kein starkes Blatt vorliegt
   if (!hand.isSchockAus && !hand.isJenny && !hand.isStreet && ones >= 1 && ones <= 2) {
     player.dice.forEach((v, i) => {
       if (v === 1) nextHeld[i] = true;
@@ -87,6 +108,7 @@ function updateHoldForNextRoll(player) {
 
   player.held = nextHeld;
 }
+
 
 export function decideAiAction(player, state, actions) {
   const idx = state.players.indexOf(player);
@@ -99,8 +121,9 @@ export function decideAiAction(player, state, actions) {
   if (player.mustRollAfterTurn) {
     updateHoldForNextRoll(player);
     actions.roll(player);
-    return { done: player.rollsUsed >= limit };
+    return { done: false };
   }
+
 
   if (player.rollsUsed >= limit) {
     actions.stay(player, false);
@@ -143,7 +166,12 @@ export function decideAiAction(player, state, actions) {
   const canStay = player.rollsUsed >= 1 && !hasHeldDice(player);
   if (canStay) {
     const beatsWorst = table.worst ? compareHands(player, table.worst) > 0 : false;
-    const isStrong = Boolean(hand.isSchockAus || hand.isJenny || hand.isStreet || (hand.isSchock && hand.deckel >= 5));
+   const isStrong = Boolean(
+  hand.isSchockAus ||
+  hand.isJenny ||
+  (hand.isStreet && !hand.isSmallStreet) ||
+  (hand.isSchock && hand.deckel >= 5)
+);
 
     // Als Starter im 1. Wurf nicht vorschnell das Limit drücken
     if (isFirstInRound && player.rollsUsed === 1 && !hand.isSchockAus && !hand.isJenny) {
