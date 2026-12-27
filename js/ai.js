@@ -5,16 +5,26 @@ export function pickTillQuote() {
 }
 
 export function canJoinAtMoment(player, state) {
-  if (!player || player.isHuman || state.phase !== "playing" || state.half === 3) return false;
-  if (state.centerDeckel > 0) return false;
-  if (player.deckel > 0) return false;
-  if (player.hasJoinedThisGame) return false;
+  if (!player || player.isHuman || state.phase !== "playing") return false;
+  if (player.deckel > 0 || player.hasJoinedThisGame) return false;
 
-  const activeWithDeckel = state.players.filter((p) => p.deckel > 0);
-  if (activeWithDeckel.length < 2) return false;
+  const justEmptiedCenter =
+    state.half !== 3 &&
+    Boolean(state.justEmptiedPool) &&
+    state.centerDeckel === 0 &&
+    state.players.filter((p) => p.deckel > 0).length >= 2;
+
+  const isFinaleStartBeforeFirstLift =
+    state.half === 3 &&
+    Boolean(state.isFirstCycleOfHalf) &&
+    (state.finishCounter ?? 0) === 0 &&
+    state.players.every((p) => !p.cupLifted && !p.revealed);
+
+  if (!justEmptiedCenter && !isFinaleStartBeforeFirstLift) return false;
 
   return Math.random() < 0.05;
 }
+
 
 function getKnownTableStats(state, self) {
   const finished = state.players.filter((p) => p !== self && p.finished && p.rollsUsed > 0 && p.hand);

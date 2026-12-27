@@ -283,7 +283,8 @@ async function advanceTurn() {
 
   const mustPlay = state.eligibleSet.has(idx);
   if (!mustPlay) {
-    if (state.phase === "playing" && state.half !== 3 && !p.isHuman && canJoinAtMoment(p, state)) {
+ if (state.phase === "playing" && !p.isHuman && canJoinAtMoment(p, state)) {
+
       p.joinedVoluntarily = true; p.hasJoinedThisGame = true;
       p.finished = false;
       p.dice = [randDie(), randDie(), randDie()];
