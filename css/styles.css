@@ -350,7 +350,6 @@ html, body {
 }
 
 
-
 .seat-comment {
   position: absolute;
   left: 50%;
@@ -364,7 +363,8 @@ html, body {
   border-radius: 8px;
   font-size: 0.72rem;
   font-weight: 700;
-  white-space: nowrap;
+  white-space: pre-line;
+  text-align: center;
   background: #fffaf0;
   color: var(--ink);
   border: 1px solid #8c5a2b;

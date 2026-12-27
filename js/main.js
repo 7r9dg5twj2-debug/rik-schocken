@@ -1,6 +1,16 @@
-import { ROSTER, TILL_QUOTES, STORAGE_KEY, PENALTY_EURO, KB_THRESHOLD } from "./config.js";
+import {
+  ROSTER,
+  ENABLE_PLAYER_QUOTES,
+  PLAYER_QUOTE_MAP,
+  PLAYER_QUOTES,
+  STORAGE_KEY,
+  PENALTY_EURO,
+  KB_THRESHOLD
+} from "./config.js";
+
 import { randDie, evaluateHand, compareHands, capDeckel } from "./engine.js";
-import { canJoinAtMoment, pickTillQuote, decideAiAction } from "./ai.js";
+import { canJoinAtMoment, decideAiAction } from "./ai.js";
+
 import {
   renderAll, renderSetup, setBanner, showFx, resetFxQueue, flyComment, flyDeckel,
   spawnSeatFireworks, spawnSadFart, updateDockButtons, openPassModal, openScoreModal
@@ -240,21 +250,23 @@ function syncUi() {
   updateDockButtons(p, state.eligibleSet.has(idx) && !p?._busy, state);
 }
 
-function pickTillNebenkostenQuote() {
-  if (Array.isArray(TILL_QUOTES) && TILL_QUOTES.length > 0) {
-    return TILL_QUOTES[Math.floor(Math.random() * TILL_QUOTES.length)];
-  }
-  return pickTillQuote();
+function triggerRandomPlayerComment(activePlayer, category = "general", chance = 0.25) {
+  if (!ENABLE_PLAYER_QUOTES) return;
+
+  const candidates = state.players.filter((p) => p !== activePlayer && !p.comment);
+  if (!candidates.length || Math.random() >= chance) return;
+
+  const speaker = candidates[Math.floor(Math.random() * candidates.length)];
+  const personalList = PLAYER_QUOTE_MAP?.[speaker.name];
+  const fallbackPool = PLAYER_QUOTES?.[category] || PLAYER_QUOTES?.general || [];
+  const pool = (Array.isArray(personalList) && personalList.length > 0) ? personalList : fallbackPool;
+  if (!pool.length) return;
+
+  const quote = pool[Math.floor(Math.random() * pool.length)];
+  if (quote) setComment(speaker, quote);
 }
 
 
-function triggerTillCommentIfPresent() {
-  const till = state.players.find((x) => x.name === "Till");
-  if (till && Math.random() < 0.55) {
-    const quote = pickTillNebenkostenQuote();
-    if (quote) setComment(till, quote);
-  }
-}
 
 async function advanceTurn() {
   if (!state.turnOrder.length || state.turnCursor >= state.turnOrder.length) return startRevealSequence();
@@ -300,9 +312,7 @@ async function advanceTurn() {
     syncUi();
   }
 
-  if (p.name === "Martin") triggerTillCommentIfPresent();
-
-  if (p.isHuman) {
+    if (p.isHuman) {
     if (state.players.filter((x) => x.isHuman).length > 1) openPassModal(p.name);
     syncUi();
   } else {
@@ -360,6 +370,13 @@ async function rollDice(p) {
   p.cupShifted90 = !isThirdRoll;
 
   recordThrowLog(p, `Wurf ${p.rollsUsed}`);
+  if (p.hand?.isSchock || p.hand?.isJenny) {
+    triggerRandomPlayerComment(p, "highRoll", 0.3);
+  } else if (p.hand?.rank && p.hand.rank < 1300) {
+    triggerRandomPlayerComment(p, "lowRoll", 0.22);
+  } else {
+    triggerRandomPlayerComment(p, "general", 0.15);
+  }
   p._busy = false;
   syncUi();
 
@@ -458,6 +475,9 @@ async function finishTurn(p, stayedFull = false) {
       flyComment(speaker.idx, targetIdx, state.players.length, `Ey ${p.name}, kleine Straße, großer SCHOCK!!!`, COMMENT_MS);
     }
   }
+if (p.hand?.isStreet && !p.hand.isSmallStreet) {
+    triggerRandomPlayerComment(p, "street", 0.35);
+  }
 
   state.turnCursor++;
   syncUi();
@@ -520,11 +540,12 @@ async function startRevealSequence() {
     p.cupShifted90 = true;
     p.heldAtEdge = false;
     p.revealed = true;
-    if (p.hand?.isSchockAus && !p.overRolled) {
-      showFx("SCHOCK AUS!", `${p.name} räumt ab!`, "aus");
+        if (p.hand?.isSchockAus && !p.overRolled) {
+      triggerLocalShockFx(p, "SCHOCK\nAUS!");
     } else if (p.hand?.isSchock && !p.overRolled) {
       triggerLocalShockFx(p, formatShockBannerText(p.hand.label));
     }
+
     syncUi();
     await delay(900);
   }

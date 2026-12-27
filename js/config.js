@@ -10,6 +10,26 @@ export const ROSTER = [
   { name: "Volker", slug: "volker", rikStyle: "cup",   revealDelay: 2000, shakes: 2, style: "volker" }
 ];
 
+
+export const ENABLE_PLAYER_QUOTES = true;
+
+export const CHRIS_QUOTES = [
+   "Zum Glück muss ich keine 40 Stunden arbeiten."
+];
+export const EUGEN_QUOTES = [
+   "Letztens war ich wieder mit\nmeinem anderen Stammtisch unterwegs.",
+   "Am Ende kackt die Ente."
+];
+export const MARCEL_QUOTES = [
+   "Es ist so schön hier zu sein."
+];
+export const MARTIN_QUOTES = [
+   "Mein Nachbar Magnus ist der beste!",
+   "Ich hab ein neues Gerät für den Rasen."
+];
+export const MAXI_QUOTES = [
+   "Boah, Elternsprechtage sind einfach top!"
+];
 export const TILL_QUOTES = [
   "Meine Nebenkosten sind explodiert!",
   "Hast du mal die Stromrechnung gesehen?",
@@ -17,6 +37,51 @@ export const TILL_QUOTES = [
   "Betriebskostenabrechnung: 400 € Nachzahlung!",
   "Müllgebühren sind auch nicht mehr normal."
 ];
+export const TIM_QUOTES = [
+   "Die neuen Steuervorschriften sind einzigartig."
+];
+export const TOBI_QUOTES = [
+   "Geil so eine 4-Tage Woche."
+];
+export const VOLKER_QUOTES = [
+   "Früher war alles besser!",
+   "Als ich in eurem Alter war...",
+];
+
+export const PLAYER_QUOTE_MAP = {
+  Chris: CHRIS_QUOTES,
+  Eugen: EUGEN_QUOTES,
+  Marcel: MARCEL_QUOTES,
+  Martin: MARTIN_QUOTES,
+  Maxi: MAXI_QUOTES,
+  Till: TILL_QUOTES,
+  Tim: TIM_QUOTES,
+  Tobi: TOBI_QUOTES,
+  Volker: VOLKER_QUOTES
+};
+
+
+export const PLAYER_QUOTES = {
+  general: [
+    "So wird das heute nix.",
+    "Mutig, mutig.",
+    "Kein schlechtes Kino hier."
+  ],
+  highRoll: [
+    "Starkes Brett!",
+    "Oh, schöner Wurf.",
+    "Großes Tennis."
+  ],
+  lowRoll: [
+    "Autsch, das war nix.",
+    "Kellerkind-Alarm.",
+    "Den Deckel riecht man schon."
+  ],
+  street: [
+    "Tolle Straße."
+  ]
+};
+
 
 export const STORAGE_KEY = "rik_schocken_session_v1";
 export const PENALTY_EURO = 5;
