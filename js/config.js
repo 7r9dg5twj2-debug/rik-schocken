@@ -14,18 +14,23 @@ export const ROSTER = [
 export const ENABLE_PLAYER_QUOTES = true;
 
 export const CHRIS_QUOTES = [
-   "Zum Glück muss ich keine 40 Stunden arbeiten."
+   "Eine 40-Stunden Woche ist ja schon fast Sklaverei.",
+   "Ich muss jeden Tag eine halbe Überstunde machen.",
+   "Ja, ich hab auch nur noch 4 Wochen Resturlaub für Weihnachten."
 ];
 export const EUGEN_QUOTES = [
    "Letztens war ich wieder mit\nmeinem anderen Stammtisch unterwegs.",
-   "Am Ende kackt die Ente."
+   "Am Ende kackt die Ente.",
+   "Kann ich noch ein Mythos haben, bitte?"
 ];
 export const MARCEL_QUOTES = [
    "Es ist so schön hier zu sein."
 ];
 export const MARTIN_QUOTES = [
-   "Mein Nachbar Magnus ist der beste!",
-   "Ich hab ein neues Gerät für den Rasen."
+   "Mein Nachbar Magnus ist der Beste!",
+   "Ich hab ein neues Gerät für den Rasen.",
+   "Eine kleine Pommes bitte.",
+   "Können wir noch etwas Brot haben?" 
 ];
 export const MAXI_QUOTES = [
    "Boah, Elternsprechtage sind einfach top!"

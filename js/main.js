@@ -385,6 +385,7 @@ async function rollDice(p) {
   }
 
   p.rollsUsed++;
+  p.turnedSixes = false;
   p.hand = evaluateHand(p.dice, { held: p.held, hadHeldOne: p.hadHeldOne, prevHand });
   p.shaking = false;
 
