@@ -107,6 +107,22 @@ function recordThrowLog(p, action) {
   }
 }
 
+let cycleSeq = 0;
+let activeAiTimer = null;
+
+function clearAiLoop() {
+  if (activeAiTimer) {
+    clearTimeout(activeAiTimer);
+    activeAiTimer = null;
+  }
+  state.players.forEach((p) => {
+    if (p._aiWatchdog) {
+      clearTimeout(p._aiWatchdog);
+      p._aiWatchdog = null;
+    }
+  });
+}
+
 function clearPlayerTimers() {
   state.players.forEach((p) => {
     if (p._commentTimer) clearTimeout(p._commentTimer);
@@ -155,6 +171,7 @@ function saveStats() {
 
 function startGameFromSetup() {
   clearPlayerTimers();
+  clearAiLoop(); 
   resetFxQueue();
 
   const chosen = [];
@@ -188,7 +205,9 @@ function getEligibleIndices() {
 }
 
 async function startNewThrowCycle(resetBanner = false) {
+  const mySeq = ++cycleSeq;
   clearPlayerTimers();
+  clearAiLoop();
   state.cycleCount++;
   state.phase = "playing"; state.firstPlayerSetMax = false; state.maxRollsAllowed = 3; state.finishCounter = 0;
   state.bestSeatIdx = null; state.worstSeatIdx = null;
@@ -231,9 +250,10 @@ async function startNewThrowCycle(resetBanner = false) {
   syncUi();
 
   await delay(SHAKE_MS);
+  if (mySeq !== cycleSeq) return;
   state.players.forEach((p) => { p.shaking = false; });
   syncUi();
-  advanceTurn();
+  advanceTurn(mySeq);
 }
 
 function syncUi() {
@@ -268,23 +288,25 @@ function triggerRandomPlayerComment(activePlayer, category = "general", chance =
 
 
 
-async function advanceTurn() {
+async function advanceTurn(expectedSeq = cycleSeq) {
+  if (expectedSeq !== cycleSeq) return;
+  clearAiLoop();
+
   if (!state.turnOrder.length || state.turnCursor >= state.turnOrder.length) return startRevealSequence();
   const idx = state.turnOrder[state.turnCursor];
   const p = state.players[idx];
   if (!p) {
     state.turnCursor++;
-    return advanceTurn();
+    return advanceTurn(expectedSeq);
   }
 
   if (state.half === 3 && !state.finalists.includes(idx)) {
-    p.finished = true; p.revealed = true; state.turnCursor++; return advanceTurn();
+    p.finished = true; p.revealed = true; state.turnCursor++; return advanceTurn(expectedSeq);
   }
 
   const mustPlay = state.eligibleSet.has(idx);
   if (!mustPlay) {
- if (state.phase === "playing" && !p.isHuman && canJoinAtMoment(p, state)) {
-
+    if (state.phase === "playing" && !p.isHuman && canJoinAtMoment(p, state)) {
       p.joinedVoluntarily = true; p.hasJoinedThisGame = true;
       p.finished = false;
       p.dice = [randDie(), randDie(), randDie()];
@@ -298,12 +320,12 @@ async function advanceTurn() {
       p.cupLifted = true;
       p.cupShifted90 = true;
       syncUi();
-      runAi(p);
+      runAi(p, expectedSeq);
       return;
     }
     p.finished = true; p.revealed = true; state.turnCursor++;
     await delay(280);
-    return advanceTurn();
+    return advanceTurn(expectedSeq);
   }
 
   if (p.rollsUsed === 1 && p.dice.length === 3) {
@@ -313,13 +335,14 @@ async function advanceTurn() {
     syncUi();
   }
 
-    if (p.isHuman) {
+  if (p.isHuman) {
     if (state.players.filter((x) => x.isHuman).length > 1) openPassModal(p.name);
     syncUi();
   } else {
-    runAi(p);
+    runAi(p, expectedSeq);
   }
 }
+
 
 async function rollDice(p) {
   if (p.finished || p._busy) return;
@@ -440,7 +463,7 @@ async function finishTurn(p, stayedFull = false) {
   if (stayedFull && p.rollsUsed < 3) {
     p.heldAtEdge = false;
     p.revealed = true;
-  }
+   }
   p.finishOrder = ++state.finishCounter;
 
 
@@ -483,16 +506,18 @@ if (p.hand?.isStreet && !p.hand.isSmallStreet) {
   state.turnCursor++;
   syncUi();
   await delay(p.rollsUsed === 2 ? AFTER_ROLL2_VIEW_MS : 650);
-  advanceTurn();
+    advanceTurn(cycleSeq);
 }
 
-function runAi(p) {
+function runAi(p, expectedSeq = cycleSeq) {
+  clearAiLoop();
   const actions = { roll: rollDice, turnSixes, stay: (pl) => finishTurn(pl, true) };
 
   const armWatchdog = () => {
     if (p._aiWatchdog) clearTimeout(p._aiWatchdog);
     p._aiWatchdog = setTimeout(() => {
-      if (!p.finished && state.phase === "playing") {
+      const current = state.players[state.turnOrder[state.turnCursor]];
+      if (expectedSeq === cycleSeq && current === p && !p.finished && state.phase === "playing") {
         p._busy = false;
         p.mustRollAfterTurn = false;
         addLog(`Watchdog: ${p.name} Zug automatisch beendet.`);
@@ -504,14 +529,22 @@ function runAi(p) {
   armWatchdog();
 
   const tick = () => {
-    if (p.finished || state.phase !== "playing") return;
+    const current = state.players[state.turnOrder[state.turnCursor]];
+    if (expectedSeq !== cycleSeq || current !== p || p.finished || state.phase !== "playing") {
+      return;
+    }
     armWatchdog();
-    if (p._busy) return setTimeout(tick, 300);
+    if (p._busy) {
+      activeAiTimer = setTimeout(tick, 300);
+      return;
+    }
     const res = decideAiAction(p, state, actions);
-    if (!res.done) setTimeout(tick, AI_STEP_MS);
+    if (!res.done) {
+      activeAiTimer = setTimeout(tick, AI_STEP_MS);
+    }
   };
 
-  setTimeout(tick, AI_THINK_MS);
+  activeAiTimer = setTimeout(tick, AI_THINK_MS);
 }
 
 function formatShockBannerText(label = "") {
@@ -599,7 +632,6 @@ function resolveRound() {
     );
   }
 
-
  
   state.justEmptiedPool = false;
 
@@ -684,7 +716,17 @@ $("btnJoin").onclick = () => {
   const p = state.players[state.turnOrder[state.turnCursor]];
   if (p) { p.joinedVoluntarily = true; rollDice(p); }
 };
-$("btnSkipTurn").onclick = () => { const p = state.players[state.turnOrder[state.turnCursor]]; if (p) { p.finished = true; p.revealed = true; state.turnCursor++; advanceTurn(); } };
+$("btnSkipTurn").onclick = () => {
+  const p = state.players[state.turnOrder[state.turnCursor]];
+  if (p) {
+    clearAiLoop();
+    p.finished = true;
+    p.revealed = true;
+    state.turnCursor++;
+    advanceTurn(cycleSeq);
+  }
+};
+
 
 loadStats();
 renderSetup(startGameFromSetup);

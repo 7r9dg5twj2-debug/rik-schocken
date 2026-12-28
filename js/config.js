@@ -33,7 +33,7 @@ export const MAXI_QUOTES = [
 export const TILL_QUOTES = [
   "Meine Nebenkosten sind explodiert!",
   "Hast du mal die Stromrechnung gesehen?",
-  "Gasabschlag schon wieder erhöht...",
+  "Stromabschlag schon wieder erhöht...",
   "Betriebskostenabrechnung: 400 € Nachzahlung!",
   "Müllgebühren sind auch nicht mehr normal."
 ];
